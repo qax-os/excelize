@@ -2142,6 +2142,9 @@ func TestCalcCellValue(t *testing.T) {
 		"UNICODE(\"alpha\")": "97",
 		"UNICODE(\"?\")":     "63",
 		"UNICODE(\"3\")":     "51",
+		"UNICODE(\"é\")":     "233",
+		"UNICODE(\"☃\")":     "9731",
+		"UNICODE(\"😀x\")":    "128512",
 		// UNIQUE
 		"TEXTJOIN(\",\",TRUE,UNIQUE(D2:D9))":               "Jan,Feb",
 		"TEXTJOIN(\",\",TRUE,UNIQUE(D2:D9, FALSE, FALSE))": "Jan,Feb",
