@@ -721,7 +721,9 @@ func TestCalcCellValue(t *testing.T) {
 		"MULTINOMIAL(\"\",3,1,2,5)":   "27720",
 		"MULTINOMIAL(MULTINOMIAL(1))": "1",
 		// _xlfn.MUNIT
-		"_xlfn.MUNIT(4)": "1",
+		"_xlfn.MUNIT(4)":     "1",
+		"_xlfn.MUNIT(255)":   "1",
+		"_xlfn.MUNIT(255.5)": "1",
 		// ODD
 		"ODD(22)":     "23",
 		"ODD(1.22)":   "3",
@@ -821,9 +823,13 @@ func TestCalcCellValue(t *testing.T) {
 		"SEARCHB(\" ?+\",\"\u4F60\u597D 1+2\")":              "5",
 		"SEARCHB(\"\\?eports\",\"prefix C:\\reports done\")": "10",
 		// SEC
+		"_xlfn.SEC(_xlfn.SEC(0))":      "1.85081571768093",
 		"_xlfn.SEC(-3.14159265358979)": "-1",
+		"_xlfn.SEC(0.5)":               "1.13949392732455",
 		"_xlfn.SEC(0)":                 "1",
-		"_xlfn.SEC(_xlfn.SEC(0))":      "0.54030230586814",
+		"_xlfn.SEC(1)":                 "1.85081571768093",
+		"_xlfn.SEC(2)":                 "-2.40299796172238",
+		"_xlfn.SEC(3)":                 "-1.01010866590799",
 		// SECH
 		"_xlfn.SECH(-3.14159265358979)": "0.0862667383340547",
 		"_xlfn.SECH(0)":                 "1",
@@ -1225,6 +1231,9 @@ func TestCalcCellValue(t *testing.T) {
 		// HARMEAN
 		"HARMEAN(2.5,3,0.5,1,3)":               "1.22950819672131",
 		"HARMEAN(\"2.5\",3,0.5,1,INT(3),\"\")": "1.22950819672131",
+		"HARMEAN(A1:A3)":                       "1.63636363636364",
+		"HARMEAN(A1:A2)":                       "1.33333333333333",
+		"HARMEAN(B1:B3)":                       "4.44444444444444",
 		// HYPGEOM.DIST
 		"HYPGEOM.DIST(0,3,3,9,TRUE)":   "0.238095238095238",
 		"HYPGEOM.DIST(1,3,3,9,TRUE)":   "0.773809523809524",
@@ -2119,6 +2128,7 @@ func TestCalcCellValue(t *testing.T) {
 		"TEXTJOIN(\",\",TRUE,MUNIT(2))": "1,0,0,1",
 		// _xlfn.TEXTSPLIT
 		"_xlfn.TEXTSPLIT(\"a,b\",\",\")":                                             "a",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(,\",\"),1)":                                     "{\"\"}",
 		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\",a..b|c,d,\",{\",\",\".\",\"|\"}),1)":         "{\"\",\"a\",\"\",\"b\",\"c\",\"d\",\"\"}",
 		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"a,, ,b,;c;;\",\",\",\";\",1),1)":              "{\"a\",\" \",\"b\";\"c\",#N/A,#N/A}",
 		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\", , ,0),1)":                "{\"a\",\"b\";\"c\",0}",
@@ -2133,6 +2143,7 @@ func TestCalcCellValue(t *testing.T) {
 		"COUNT(_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\",FALSE,0,0))":                    "1",
 		"COUNT(_xlfn.TEXTSPLIT(123,\"2\"))":                                          "0",
 		"TEXTJOIN(\"|\",FALSE,_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\",FALSE,0,\"*\"))": "a|b|c|*",
+		"TEXTJOIN(\"|\",TRUE,_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\",FALSE,0,))":       "a|b|c",
 		// TRIM
 		"TRIM(\" trim text \")":   "trim text",
 		"TRIM(0)":                 "0",
@@ -3073,6 +3084,7 @@ func TestCalcCellValue(t *testing.T) {
 		"_xlfn.MUNIT()":      {"#VALUE!", "MUNIT requires 1 numeric argument"},
 		"_xlfn.MUNIT(\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		"_xlfn.MUNIT(-1)":    {"#VALUE!", ""},
+		"_xlfn.MUNIT(16385)": {"#VALUE!", "MUNIT function dimension exceeds 16384"},
 		// ODD
 		"ODD()":      {"#VALUE!", "ODD requires 1 numeric argument"},
 		"ODD(\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
@@ -3527,9 +3539,12 @@ func TestCalcCellValue(t *testing.T) {
 		"GEOMEAN(D1:D2)": {"#NUM!", "#NUM!"},
 		"GEOMEAN(\"\")":  {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		// HARMEAN
-		"HARMEAN()":   {"#VALUE!", "HARMEAN requires at least 1 argument"},
-		"HARMEAN(-1)": {"#N/A", "#N/A"},
-		"HARMEAN(0)":  {"#N/A", "#N/A"},
+		"HARMEAN()":      {"#VALUE!", "HARMEAN requires at least 1 argument"},
+		"HARMEAN(-1)":    {"#NUM!", "#NUM!"},
+		"HARMEAN(0)":     {"#NUM!", "#NUM!"},
+		"HARMEAN(A1:A4)": {"#NUM!", "#NUM!"},
+		"HARMEAN(\"0\")": {"#NUM!", "#NUM!"},
+		"HARMEAN(\"\")":  {"#NUM!", "#NUM!"},
 		// HYPGEOM.DIST
 		"HYPGEOM.DIST()":                  {"#VALUE!", "HYPGEOM.DIST requires 5 arguments"},
 		"HYPGEOM.DIST(\"\",4,4,12,FALSE)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
@@ -7122,6 +7137,20 @@ func TestCalcCellResolver(t *testing.T) {
 	f.Pkg.Store(defaultXMLPathSharedStrings, MacintoshCyrillicCharset)
 	_, err := f.CalcCellValue("Sheet1", "F1")
 	assert.EqualError(t, err, "XML syntax error on line 1: invalid UTF-8")
+	// Test calculates formula that reference a cell with a nested range reference
+	t.Run("with_nested_range_references", func(t *testing.T) {
+		f := NewFile()
+		assert.NoError(t, f.SetCellValue("Sheet1", "A1", 1))
+		assert.NoError(t, f.SetCellValue("Sheet1", "B1", 1))
+		assert.NoError(t, f.SetCellFormula("Sheet1", "A2", "A1:B1"))
+		assert.NoError(t, f.SetCellFormula("Sheet1", "B2", "A1:B1"))
+		assert.NoError(t, f.SetCellFormula("Sheet1", "C1", "XLOOKUP(A2:B2,A2:B2,A2:B2)"))
+		_, err := f.CalcCellValue("Sheet1", "C1")
+		assert.NoError(t, err)
+		cached, ok := f.formulaArgCache.Load("Sheet1!A2")
+		assert.True(t, ok)
+		assert.NotEqual(t, ArgMatrix, cached.(formulaArg).Type, "nested range reference cached as matrix")
+	})
 }
 
 func TestEvalInfixExp(t *testing.T) {

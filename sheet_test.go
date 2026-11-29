@@ -436,6 +436,36 @@ func TestRemovePageBreak(t *testing.T) {
 	assert.NoError(t, f.InsertPageBreak("Sheet2", "C2"))
 	assert.NoError(t, f.RemovePageBreak("Sheet2", "B2"))
 
+	// Test remove page break with the manual break count less than 0
+	_, err = f.NewSheet("Sheet3")
+	assert.NoError(t, err)
+	assert.NoError(t, f.InsertPageBreak("Sheet3", "C3"))
+	assert.NoError(t, f.InsertPageBreak("Sheet3", "D4"))
+	ws, err := f.workSheetReader("Sheet3")
+	assert.NoError(t, err)
+	ws.RowBreaks.ManualBreakCount = 0
+	ws.ColBreaks.ManualBreakCount = 0
+	assert.NoError(t, f.RemovePageBreak("Sheet3", "C3"))
+	assert.Equal(t, 1, ws.RowBreaks.Count)
+	assert.Equal(t, 1, ws.ColBreaks.Count)
+	assert.Equal(t, 0, ws.RowBreaks.ManualBreakCount)
+	assert.Equal(t, 0, ws.ColBreaks.ManualBreakCount)
+
+	// Test remove page break when the worksheet has only row or column page breaks
+	f = NewFile()
+	ws, err = f.workSheetReader("Sheet1")
+	assert.NoError(t, err)
+	ws.RowBreaks = &xlsxRowBreaks{xlsxBreaks: xlsxBreaks{Brk: []*xlsxBrk{{ID: 14, Max: 16383, Man: true}}, Count: 1, ManualBreakCount: 1}}
+	ws.ColBreaks = nil
+	assert.NoError(t, f.RemovePageBreak("Sheet1", "A15"))
+	assert.Nil(t, ws.RowBreaks)
+	assert.Nil(t, ws.ColBreaks)
+
+	ws.ColBreaks = &xlsxColBreaks{xlsxBreaks: xlsxBreaks{Brk: []*xlsxBrk{{ID: 3, Max: 1048575, Man: true}}, Count: 1, ManualBreakCount: 1}}
+	assert.NoError(t, f.RemovePageBreak("Sheet1", "D1"))
+	assert.Nil(t, ws.RowBreaks)
+	assert.Nil(t, ws.ColBreaks)
+
 	assert.EqualError(t, f.RemovePageBreak("Sheet1", "A"), newCellNameToCoordinatesError("A", newInvalidCellNameError("A")).Error())
 	assert.EqualError(t, f.RemovePageBreak("SheetN", "C3"), "sheet SheetN does not exist")
 	// Test remove page break with invalid sheet name
@@ -562,6 +592,34 @@ func TestWorksheetWriter(t *testing.T) {
 		f.workSheetWriter()
 		assert.Equal(t, fmt.Sprintf(xml.Header+`<worksheet xmlns="%s" xmlns:r="%s"><dimension ref="A1048576"></dimension><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="1048576" spans="1:1"></row></sheetData></worksheet>`, NameSpaceSpreadSheet.Value, SourceRelationship.Value), string(f.readXML("xl/worksheets/sheet1.xml")))
 		assert.NoError(t, f.Close())
+	})
+
+	t.Run("for_write_new_worksheet_after_save", func(t *testing.T) {
+		f := NewFile()
+		idx1, err := f.NewSheet("Sheet2")
+		assert.NoError(t, err)
+		assert.NoError(t, f.SetCellValue("Sheet2", "A1", "a"))
+		assert.NoError(t, f.SetCellValue("Sheet2", "C1", "c"))
+		assert.NoError(t, f.SetCellValue("Sheet2", "A3", 1))
+		assert.NoError(t, f.SetCellValue("Sheet2", "B3", 2))
+		idx2, err := f.NewSheet("Sheet3")
+		assert.NoError(t, err)
+		assert.NoError(t, f.CopySheet(idx1, idx2))
+		_, err = f.WriteToBuffer()
+		assert.NoError(t, err)
+
+		for _, sheet := range []string{"Sheet2", "Sheet3"} {
+			assert.NoError(t, f.SetCellValue(sheet, "A2", "second"))
+			assert.NoError(t, f.SetCellValue(sheet, "B3", 200))
+			assert.NoError(t, f.SetCellValue(sheet, "B1", "b"))
+			rows, err := f.GetRows(sheet)
+			assert.NoError(t, err)
+			assert.Equal(t, [][]string{{"a", "b", "c"}, {"second"}, {"1", "200"}}, rows)
+			assert.NoError(t, f.SetCellFormula(sheet, "E1", "=SUM(A3:B3)"))
+			result, err := f.CalcCellValue(sheet, "E1")
+			assert.NoError(t, err)
+			assert.Equal(t, "201", result)
+		}
 	})
 }
 
