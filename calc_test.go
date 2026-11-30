@@ -2156,10 +2156,13 @@ func TestCalcCellValue(t *testing.T) {
 		"UNICHAR(63)": "?",
 		"UNICHAR(51)": "3",
 		// UNICODE
-		"UNICODE(\"Alpha\")": "65",
-		"UNICODE(\"alpha\")": "97",
-		"UNICODE(\"?\")":     "63",
-		"UNICODE(\"3\")":     "51",
+		"UNICODE(\"Alpha\")":       "65",
+		"UNICODE(\"alpha\")":       "97",
+		"UNICODE(\"?\")":           "63",
+		"UNICODE(\"3\")":           "51",
+		"UNICODE(\"\u00E9\")":      "233",
+		"UNICODE(\"\u2603\")":      "9731",
+		"UNICODE(\"\U0001F600x\")": "128512",
 		// UNIQUE
 		"TEXTJOIN(\",\",TRUE,UNIQUE(D2:D9))":               "Jan,Feb",
 		"TEXTJOIN(\",\",TRUE,UNIQUE(D2:D9, FALSE, FALSE))": "Jan,Feb",

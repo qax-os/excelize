@@ -14146,6 +14146,10 @@ func (fn *formulaFuncs) code(name string, argsList *list.List) formulaArg {
 		}
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
+	if name == "UNICODE" {
+		r, _ := utf8.DecodeRuneInString(text)
+		return newNumberFormulaArg(float64(r))
+	}
 	return newNumberFormulaArg(float64(text[0]))
 }
 
