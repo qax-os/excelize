@@ -1133,6 +1133,8 @@ func TestCalcCellValue(t *testing.T) {
 		"COUNT({\"5\"},\"5\")":                 "1",
 		"COUNT(TRUE,1)":                        "2",
 		"COUNT(INDIRECT(\"A1\"))":              "1",
+		"COUNT(_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\",FALSE,0,0))": "1",
+		"COUNT(_xlfn.TEXTSPLIT(123,\"2\"))":                       "0",
 		// COUNTA
 		"COUNTA()":                              "0",
 		"COUNTA(\"\")":                          "1",
@@ -1846,9 +1848,21 @@ func TestCalcCellValue(t *testing.T) {
 		"WEEKNUM(\"01/01/2021\",21)": "53",
 		// Text Functions
 		// ARRAYTOTEXT
-		"ARRAYTOTEXT(A1:D2)":   "1, 4, , Month, 2, 5, , Jan",
-		"ARRAYTOTEXT(A1:D2,0)": "1, 4, , Month, 2, 5, , Jan",
-		"ARRAYTOTEXT(A1:D2,1)": "{1,4,,\"Month\";2,5,,\"Jan\"}",
+		"ARRAYTOTEXT(A1:D2)":                     "1, 4, , Month, 2, 5, , Jan",
+		"ARRAYTOTEXT(A1:D2,0)":                   "1, 4, , Month, 2, 5, , Jan",
+		"ARRAYTOTEXT(A1:D2,1)":                   "{1,4,,\"Month\";2,5,,\"Jan\"}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(,\",\"),1)": "{\"\"}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\",a..b|c,d,\",{\",\",\".\",\"|\"}),1)":  "{\"\",\"a\",\"\",\"b\",\"c\",\"d\",\"\"}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"a,, ,b,;c;;\",\",\",\";\",1),1)":       "{\"a\",\" \",\"b\";\"c\",#N/A,#N/A}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\", , ,0),1)":         "{\"a\",\"b\";\"c\",0}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\",FALSE,0,0),1)":     "{\"a\",\"b\";\"c\",0}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\",FALSE,0,FALSE),1)": "{\"a\",\"b\";\"c\",FALSE}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\",FALSE,0,NA()),1)":  "{\"a\",\"b\";\"c\",#N/A}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"a;b/c\",,{\";\",\"/\"}),1)":            "{\"a\";\"b\";\"c\"}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"OneXTwo\",\"x\",\"\",FALSE,1),1)":      "{\"One\",\"Two\"}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"OneXTwo\",\"x\"),1)":                   "{\"OneXTwo\"}",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(\"xaby\",{\"a\",\"ab\"}))":               "x, by",
+		"ARRAYTOTEXT(_xlfn.TEXTSPLIT(123,\"2\"),1)":                           "{1,3}",
 		// BAHTTEXT
 		"BAHTTEXT(-1.1)":    "\u0e25\u0e1a\u0e2b\u0e19\u0e36\u0e48\u0e07\u0e1a\u0e32\u0e17\u0e2a\u0e34\u0e1a\u0e2a\u0e15\u0e32\u0e07\u0e04\u0e4c",
 		"BAHTTEXT(0)":       "\u0e28\u0e39\u0e19\u0e22\u0e4c\u0e1a\u0e32\u0e17\u0e16\u0e49\u0e27\u0e19",
@@ -2126,6 +2140,10 @@ func TestCalcCellValue(t *testing.T) {
 		"TEXTJOIN(\",\",FALSE,A1:C2)":   "1,4,,2,5,",
 		"TEXTJOIN(\",\",TRUE,A1:C2)":    "1,4,2,5",
 		"TEXTJOIN(\",\",TRUE,MUNIT(2))": "1,0,0,1",
+		"TEXTJOIN(\"|\",FALSE,_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\",FALSE,0,\"*\"))": "a|b|c|*",
+		"TEXTJOIN(\"|\",TRUE,_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\",FALSE,0,))":       "a|b|c",
+		// _xlfn.TEXTSPLIT
+		"_xlfn.TEXTSPLIT(\"a,b\",\",\")": "a",
 		// TRIM
 		"TRIM(\" trim text \")":   "trim text",
 		"TRIM(0)":                 "0",
@@ -2173,6 +2191,7 @@ func TestCalcCellValue(t *testing.T) {
 		"VALUETOTEXT(D1,1)": "\"Month\"",
 		// Conditional Functions
 		// IF
+		"SUM(1+IF(,2,3))":                         "4",
 		"A1-IF(FALSE,1,C1)":                       "1",
 		"IF(TRUE,C1,1)":                           "",
 		"IF(1=1)":                                 "TRUE",
@@ -2858,6 +2877,7 @@ func TestCalcCellValue(t *testing.T) {
 		// Math and Trigonometric Functions
 		// ABS
 		"ABS()":      {"#VALUE!", "ABS requires 1 numeric argument"},
+		"ABS(1,)":    {"#VALUE!", "ABS requires 1 numeric argument"},
 		"ABS(\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		"ABS(~)":     {"#NAME?", "invalid reference"},
 		"ABS(~+1)":   {"", "#NAME?"},
@@ -4313,6 +4333,28 @@ func TestCalcCellValue(t *testing.T) {
 		"TEXTJOIN(\"\",TRUE,NA())": {"#N/A", "#N/A"},
 		"TEXTJOIN(\"\",TRUE," + strings.Repeat("0,", 250) + ",0)": {"#VALUE!", "TEXTJOIN accepts at most 252 arguments"},
 		"TEXTJOIN(\",\",FALSE,REPT(\"*\",32767),\"\")":            {"#VALUE!", "TEXTJOIN function exceeds 32767 characters"},
+		// _xlfn.TEXTSPLIT
+		"_xlfn.TEXTSPLIT()":                                             {"#VALUE!", "TEXTSPLIT requires at least 2 arguments"},
+		"_xlfn.TEXTSPLIT(\"a\")":                                        {"#VALUE!", "TEXTSPLIT requires at least 2 arguments"},
+		"_xlfn.TEXTSPLIT(\"a\",\",\",\";\",FALSE,0,\"*\",1)":            {"#VALUE!", "TEXTSPLIT accepts at most 6 arguments"},
+		"_xlfn.TEXTSPLIT(\"a\",\"\")":                                   {"#VALUE!", "#VALUE!"},
+		"_xlfn.TEXTSPLIT(\"a\",\",\",\"\",\"\")":                        {"#VALUE!", "strconv.ParseBool: parsing \"\": invalid syntax"},
+		"_xlfn.TEXTSPLIT(\"a\",\",\",\"\",FALSE,\"\")":                  {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
+		"_xlfn.TEXTSPLIT(\"a\",\",\",\"\",FALSE,-1)":                    {"#VALUE!", "#VALUE!"},
+		"_xlfn.TEXTSPLIT(\",,\",\",\",\"\",TRUE)":                       {"#CALC!", "#CALC!"},
+		"_xlfn.TEXTSPLIT(\"a\",{})":                                     {"#VALUE!", "#VALUE!"},
+		"_xlfn.TEXTSPLIT(\"a\",{\"\"})":                                 {"#VALUE!", "#VALUE!"},
+		"_xlfn.TEXTSPLIT(\"a\",_xlfn.TEXTSPLIT(\"a,b;c\",\",\",\";\"))": {"#N/A", "#N/A"},
+		"_xlfn.TEXTSPLIT(NA(),\",\")":                                   {"#N/A", "#N/A"},
+		"_xlfn.TEXTSPLIT(\"a\",NA())":                                   {"#N/A", "#N/A"},
+		"_xlfn.TEXTSPLIT(\"a\",\",\",NA())":                             {"#N/A", "#N/A"},
+		"_xlfn.TEXTSPLIT(\"a\",\",\",\"\",NA())":                        {"#N/A", "#N/A"},
+		"_xlfn.TEXTSPLIT(\"a\",\",\",\"\",FALSE,NA())":                  {"#N/A", "#N/A"},
+		"_xlfn.TEXTSPLIT(\"a;;b;\",\"\",\";\",2)":                       {"#VALUE!", "#VALUE!"},
+		"_xlfn.TEXTSPLIT(\"a,,b\",\",\",\"\",2)":                        {"#VALUE!", "#VALUE!"},
+		"_xlfn.TEXTSPLIT(\"a;b\",\"\",\";\")":                           {"#NAME?", "#NAME?"},
+		"_xlfn.TEXTSPLIT(\"a;b\",\"\",{\";\"})":                         {"#NAME?", "#NAME?"},
+		"_xlfn.TEXTSPLIT(\"a\",MIDB(\"\u4F60\",1,1))":                   {"#VALUE!", "error parsing regexp: invalid UTF-8: `\xe4`"},
 		// TRIM
 		"TRIM()":    {"#VALUE!", "TRIM requires 1 argument"},
 		"TRIM(1,2)": {"#VALUE!", "TRIM requires 1 argument"},

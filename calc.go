@@ -832,6 +832,7 @@ func (fn *formulaFuncs) implicitIntersect(arg formulaArg) formulaArg {
 //	TEXTAFTER
 //	TEXTBEFORE
 //	TEXTJOIN
+//	TEXTSPLIT
 //	TIME
 //	TIMEVALUE
 //	TINV
@@ -1074,13 +1075,16 @@ func (f *File) evalInfixExp(ctx *calcContext, sheet, cell string, tokens []efp.T
 			continue
 		}
 
-		// in function stack, walk 2 token at once
+		// in function stack
 		if s.opfStack.Len() > 0 {
-			var nextToken efp.Token
+			var prevToken, nextToken efp.Token
+			if i > 0 {
+				prevToken = tokens[i-1]
+			}
 			if i+1 < len(tokens) {
 				nextToken = tokens[i+1]
 			}
-			if result, err := f.evalFuncStackToken(ctx, sheet, cell, token, nextToken, s); err != nil {
+			if result, err := f.evalFuncStackToken(ctx, sheet, cell, prevToken, token, nextToken, s); err != nil {
 				return result, err
 			}
 		}
@@ -1090,7 +1094,7 @@ func (f *File) evalInfixExp(ctx *calcContext, sheet, cell string, tokens []efp.T
 
 // evalFuncStackToken evaluates a token that is inside a function. A non-nil
 // error means the evaluation of the whole expression should be aborted.
-func (f *File) evalFuncStackToken(ctx *calcContext, sheet, cell string, token, nextToken efp.Token, s *infixEvalState) (formulaArg, error) {
+func (f *File) evalFuncStackToken(ctx *calcContext, sheet, cell string, prevToken, token, nextToken efp.Token, s *infixEvalState) (formulaArg, error) {
 	// current token is args or range, skip next token, order required: parse reference first
 	if token.TSubType == efp.TokenSubTypeRange {
 		if handled, result, err := f.evalRangeToken(ctx, sheet, token, nextToken, s); handled {
@@ -1105,6 +1109,9 @@ func (f *File) evalFuncStackToken(ctx *calcContext, sheet, cell string, token, n
 
 	// current token is arg
 	if token.TType == efp.TokenTypeArgument && !s.inArray {
+		if isFunctionStartToken(prevToken) || prevToken.TType == efp.TokenTypeArgument {
+			s.opfdStack.Push(newEmptyFormulaArg())
+		}
 		for s.opftStack.Peek().(efp.Token) != s.opfStack.Peek().(efp.Token) {
 			// calculate trigger
 			topOpt := s.opftStack.Peek().(efp.Token)
@@ -1122,6 +1129,9 @@ func (f *File) evalFuncStackToken(ctx *calcContext, sheet, cell string, token, n
 	// current token belongs to an array constant
 	if s.collectArrayToken(token) {
 		return newEmptyFormulaArg(), nil
+	}
+	if isFunctionStopToken(token) && prevToken.TType == efp.TokenTypeArgument {
+		s.opfdStack.Push(newEmptyFormulaArg())
 	}
 	if errArg := f.evalInfixExpFunc(ctx, sheet, cell, token, nextToken, s.opfStack, s.opdStack, s.opftStack, s.opfdStack, s.argsStack); errArg.Type == ArgError {
 		return errArg, errors.New(errArg.Error)
@@ -14979,6 +14989,190 @@ func textJoin(arg *list.Element, arr []string, ignoreEmpty bool) ([]string, form
 		}
 	}
 	return arr, newBoolFormulaArg(true)
+}
+
+// TEXTSPLIT splits text into an array using column and row delimiters. The
+// syntax of the function is:
+//
+//	TEXTSPLIT(text,col_delimiter,[row_delimiter],[ignore_empty],[match_mode],[pad_with])
+func (fn *formulaFuncs) TEXTSPLIT(argsList *list.List) formulaArg {
+	args, errArg := textSplitArgs(argsList)
+	if errArg.Type == ArgError {
+		return errArg
+	}
+	ignoreEmpty, errArg := textSplitIgnoreEmpty(args)
+	if errArg.Type == ArgError {
+		return errArg
+	}
+	matchMode, errArg := textSplitMatchMode(args)
+	if errArg.Type == ArgError {
+		return errArg
+	}
+	colDelim, rowDelim, errArg := textSplitDelimiters(args, matchMode == 1)
+	if errArg.Type == ArgError {
+		return errArg
+	}
+	padWith := newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	if len(args) == 6 {
+		padWith = args[5]
+	}
+	return textSplitMatrix(args[0].Value(), colDelim, rowDelim, ignoreEmpty, padWith)
+}
+
+// textSplitArgs validates the number of the arguments of TEXTSPLIT and collects
+// them into a slice.
+func textSplitArgs(argsList *list.List) ([]formulaArg, formulaArg) {
+	argsLen := argsList.Len()
+	if argsLen < 2 {
+		return nil, newErrorFormulaArg(formulaErrorVALUE, "TEXTSPLIT requires at least 2 arguments")
+	}
+	if argsLen > 6 {
+		return nil, newErrorFormulaArg(formulaErrorVALUE, "TEXTSPLIT accepts at most 6 arguments")
+	}
+	var args []formulaArg
+	for arg := argsList.Front(); arg != nil; arg = arg.Next() {
+		token := arg.Value.(formulaArg)
+		if len(args) < 5 && token.Type == ArgError {
+			return nil, token
+		}
+		args = append(args, token)
+	}
+	return args, newEmptyFormulaArg()
+}
+
+// textSplitIgnoreEmpty parses the ignore_empty argument for the formula
+// function TEXTSPLIT.
+func textSplitIgnoreEmpty(args []formulaArg) (bool, formulaArg) {
+	if len(args) < 4 {
+		return false, newEmptyFormulaArg()
+	}
+	arg := args[3]
+	if arg.Type != ArgNumber {
+		arg = arg.ToBool()
+	}
+	if arg.Type == ArgError {
+		return false, arg
+	}
+	if arg.Number != 0 && arg.Number != 1 {
+		return false, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+	}
+	return arg.Number == 1, newEmptyFormulaArg()
+}
+
+// textSplitMatchMode parses the match_mode argument, 0 is case-sensitive and 1
+// is case-insensitive.
+func textSplitMatchMode(args []formulaArg) (int, formulaArg) {
+	if len(args) < 5 {
+		return 0, newEmptyFormulaArg()
+	}
+	mode := args[4].ToNumber()
+	if mode.Type == ArgError {
+		return 0, mode
+	}
+	if mode.Number != 0 && mode.Number != 1 {
+		return 0, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+	}
+	return int(mode.Number), newEmptyFormulaArg()
+}
+
+// textSplitDelimiters compiles the col_delimiter and the row_delimiter
+// arguments. A nil regexp means the delimiter is omitted.
+func textSplitDelimiters(args []formulaArg, ignoreCase bool) (*regexp.Regexp, *regexp.Regexp, formulaArg) {
+	var delimiters [2]*regexp.Regexp
+	for i := range delimiters {
+		if i+1 >= len(args) {
+			break
+		}
+		re, errArg := textSplitDelimiter(args[i+1], ignoreCase)
+		if errArg.Type == ArgError {
+			return nil, nil, errArg
+		}
+		delimiters[i] = re
+	}
+	colDelim, rowDelim := delimiters[0], delimiters[1]
+	if colDelim == nil && rowDelim == nil {
+		return nil, nil, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+	}
+	if rowDelim != nil && args[1].Type == ArgString && args[1].String == "" {
+		return nil, nil, newErrorFormulaArg(formulaErrorNAME, formulaErrorNAME)
+	}
+	return colDelim, rowDelim, newEmptyFormulaArg()
+}
+
+// textSplitDelimiter compiles a delimiter argument (a string or a list of
+// strings) into a regexp. It returns a nil regexp when the delimiter is
+// omitted. Alternatives are matched leftmost-first in the order given, which
+// is how Excel resolves overlapping delimiters such as {"a","ab"}.
+func textSplitDelimiter(arg formulaArg, ignoreCase bool) (*regexp.Regexp, formulaArg) {
+	if arg.Type == ArgEmpty || arg.Type == ArgUnknown || (arg.Type == ArgString && arg.String == "") {
+		return nil, newEmptyFormulaArg()
+	}
+	var patterns []string
+	for _, d := range arg.ToList() {
+		if d.Type == ArgError {
+			return nil, d
+		}
+		if d.Value() == "" {
+			return nil, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+		}
+		patterns = append(patterns, regexp.QuoteMeta(d.Value()))
+	}
+	if len(patterns) == 0 {
+		return nil, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+	}
+	pattern := strings.Join(patterns, "|")
+	if ignoreCase {
+		pattern = "(?i)" + pattern
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, newErrorFormulaArg(formulaErrorVALUE, err.Error())
+	}
+	return re, newEmptyFormulaArg()
+}
+
+// textSplitFields splits one row into fields by the column delimiter and
+// drops the empty fields when ignoreEmpty is set.
+func textSplitFields(row string, colDelim *regexp.Regexp, ignoreEmpty bool) []formulaArg {
+	fields := []string{row}
+	if colDelim != nil {
+		fields = colDelim.Split(row, -1)
+	}
+	var values []formulaArg
+	for _, field := range fields {
+		if field != "" || !ignoreEmpty {
+			values = append(values, newStringFormulaArg(field))
+		}
+	}
+	return values
+}
+
+// textSplitMatrix splits text into rows and columns, and pads the short rows
+// with padWith so that the result is a rectangular matrix.
+func textSplitMatrix(text string, colDelim, rowDelim *regexp.Regexp, ignoreEmpty bool, padWith formulaArg) formulaArg {
+	rows := []string{text}
+	if rowDelim != nil {
+		rows = rowDelim.Split(text, -1)
+	}
+	var (
+		result  [][]formulaArg
+		maxCols int
+	)
+	for _, row := range rows {
+		if values := textSplitFields(row, colDelim, ignoreEmpty); len(values) > 0 {
+			result = append(result, values)
+			maxCols = max(maxCols, len(values))
+		}
+	}
+	if len(result) == 0 {
+		return newErrorFormulaArg(formulaErrorCALC, formulaErrorCALC)
+	}
+	for i := range result {
+		for len(result[i]) < maxCols {
+			result[i] = append(result[i], padWith)
+		}
+	}
+	return newMatrixFormulaArg(result)
 }
 
 // TRIM removes extra spaces (i.e. all spaces except for single spaces between
