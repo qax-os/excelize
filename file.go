@@ -161,6 +161,7 @@ func (f *File) WriteToBuffer() (*bytes.Buffer, error) {
 
 // writeToZip provides a function to write to ZipWriter.
 func (f *File) writeToZip(zw ZipWriter) error {
+	f.zip64Entries = nil
 	f.calcChainWriter()
 	f.commentsWriter()
 	f.contentTypesWriter()
@@ -175,6 +176,18 @@ func (f *File) writeToZip(zw ZipWriter) error {
 	f.styleSheetWriter()
 	f.themeWriter()
 
+	if err := f.writeStreamsToZip(zw); err != nil {
+		return err
+	}
+	if err := f.writePartsToZip(zw); err != nil {
+		return err
+	}
+	return f.writeTempFilesToZip(zw)
+}
+
+// writeStreamsToZip provides a function to write the stream writers raw data to
+// ZipWriter.
+func (f *File) writeStreamsToZip(zw ZipWriter) error {
 	for path, stream := range f.streams {
 		fi, err := zw.Create(path)
 		if err != nil {
@@ -193,11 +206,13 @@ func (f *File) writeToZip(zw ZipWriter) error {
 			f.zip64Entries = append(f.zip64Entries, path)
 		}
 	}
-	var (
-		n                int
-		err              error
-		files, tempFiles []string
-	)
+	return nil
+}
+
+// writePartsToZip provides a function to write the in-memory package parts
+// (except the stream parts) to ZipWriter.
+func (f *File) writePartsToZip(zw ZipWriter) error {
+	var files []string
 	f.Pkg.Range(func(path, content interface{}) bool {
 		if _, ok := f.streams[path.(string)]; ok {
 			return true
@@ -207,15 +222,26 @@ func (f *File) writeToZip(zw ZipWriter) error {
 	})
 	sort.Sort(sort.Reverse(sort.StringSlice(files)))
 	for _, path := range files {
-		var fi io.Writer
-		if fi, err = zw.Create(path); err != nil {
-			break
+		fi, err := zw.Create(path)
+		if err != nil {
+			return err
 		}
 		content, _ := f.Pkg.Load(path)
-		if n, err = fi.Write(content.([]byte)); int64(n) > math.MaxUint32 {
+		n, err := fi.Write(content.([]byte))
+		if err != nil {
+			return err
+		}
+		if int64(n) > math.MaxUint32 {
 			f.zip64Entries = append(f.zip64Entries, path)
 		}
 	}
+	return nil
+}
+
+// writeTempFilesToZip provides a function to write the temporary files that are
+// not already stored in the package to ZipWriter.
+func (f *File) writeTempFilesToZip(zw ZipWriter) error {
+	var tempFiles []string
 	f.tempFiles.Range(func(path, content interface{}) bool {
 		if _, ok := f.Pkg.Load(path); ok {
 			return true
@@ -225,15 +251,19 @@ func (f *File) writeToZip(zw ZipWriter) error {
 	})
 	sort.Sort(sort.Reverse(sort.StringSlice(tempFiles)))
 	for _, path := range tempFiles {
-		var fi io.Writer
-		if fi, err = zw.Create(path); err != nil {
-			break
+		fi, err := zw.Create(path)
+		if err != nil {
+			return err
 		}
-		if n, err = fi.Write(f.readBytes(path)); int64(n) > math.MaxUint32 {
+		n, err := fi.Write(f.readBytes(path))
+		if err != nil {
+			return err
+		}
+		if int64(n) > math.MaxUint32 {
 			f.zip64Entries = append(f.zip64Entries, path)
 		}
 	}
-	return err
+	return nil
 }
 
 // writeZip64LFH function sets the ZIP version to 0x2D (45) in the Local File

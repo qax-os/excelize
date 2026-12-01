@@ -90,8 +90,8 @@ func (f *File) ReadZipReader(r *zip.Reader) (map[string][]byte, int, error) {
 	return fileList, worksheets, nil
 }
 
-// unzipToTemp unzip the zip entity to the system temporary directory and
-// returned the unzipped file path.
+// unzipToTemp extracts a ZIP entry to a temporary file. The caller must remove
+// the returned file, even when an error is returned.
 func (f *File) unzipToTemp(zipFile *zip.File) (string, error) {
 	tmp, err := os.CreateTemp(f.options.TmpDir, "excelize-")
 	if err != nil {
@@ -99,12 +99,16 @@ func (f *File) unzipToTemp(zipFile *zip.File) (string, error) {
 	}
 	rc, err := zipFile.Open()
 	if err != nil {
+		_ = tmp.Close()
 		return tmp.Name(), err
 	}
 	if _, err = io.Copy(tmp, rc); err != nil {
+		_ = rc.Close()
+		_ = tmp.Close()
 		return tmp.Name(), err
 	}
 	if err = rc.Close(); err != nil {
+		_ = tmp.Close()
 		return tmp.Name(), err
 	}
 	return tmp.Name(), tmp.Close()
