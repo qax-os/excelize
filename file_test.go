@@ -20,8 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// errZipWriter is a mock ZipWriter whose Create and Close can be configured to
-// return errors.
+// errZipWriter is a mock ZipWriter with configurable Create and Close behavior.
 type errZipWriter struct {
 	createFunc func(string) (io.Writer, error)
 	closeErr   error
@@ -38,9 +37,15 @@ func (m *errZipWriter) AddFS(fs.FS) error { return nil }
 
 func (m *errZipWriter) Close() error { return m.closeErr }
 
-type errWriter struct{ err error }
+type errWriter struct {
+	err       error
+	writeN    int
+	readFromN int64
+}
 
-func (e *errWriter) Write([]byte) (int, error) { return 0, e.err }
+func (e *errWriter) Write([]byte) (int, error) { return e.writeN, e.err }
+
+func (e *errWriter) ReadFrom(io.Reader) (int64, error) { return e.readFromN, e.err }
 
 func BenchmarkWrite(b *testing.B) {
 	const s = "This is test data"
@@ -201,7 +206,6 @@ func TestWriteTo(t *testing.T) {
 		tmp, err := os.CreateTemp("", "excelize-test-*")
 		assert.NoError(t, err)
 		assert.NoError(t, tmp.Close())
-		defer os.Remove(tmp.Name())
 		f.tempFiles.Store("xl/worksheets/sheet2.xml", tmp.Name())
 		f.SetZipWriter(func(w io.Writer) ZipWriter {
 			return &errZipWriter{
@@ -215,6 +219,7 @@ func TestWriteTo(t *testing.T) {
 		})
 		_, err = f.WriteTo(bufio.NewWriter(&bytes.Buffer{}))
 		assert.EqualError(t, err, "create part error")
+		assert.NoError(t, os.Remove(tmp.Name()))
 	}
 	// Test writeToZip returns a temporary file write error that is not the last file
 	{
@@ -223,7 +228,7 @@ func TestWriteTo(t *testing.T) {
 			tmp, err := os.CreateTemp("", "excelize-test-*")
 			assert.NoError(t, err)
 			assert.NoError(t, tmp.Close())
-			defer os.Remove(tmp.Name())
+			defer assert.NoError(t, os.Remove(tmp.Name()))
 			f.tempFiles.Store(name, tmp.Name())
 		}
 		f.SetZipWriter(func(w io.Writer) ZipWriter {
@@ -239,6 +244,42 @@ func TestWriteTo(t *testing.T) {
 		_, err := f.WriteTo(bufio.NewWriter(&bytes.Buffer{}))
 		assert.EqualError(t, err, "write temporary file error")
 	}
+}
+
+func TestWriteStreamsToZip(t *testing.T) {
+	tmp, err := os.CreateTemp(t.TempDir(), "excelize-*")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, tmp.Close())
+	})
+	f := File{streams: map[string]*StreamWriter{
+		"xl/worksheets/sheet1.xml": {rawData: bufferedWriter{tmp: tmp}},
+	}}
+	zw := &errZipWriter{
+		createFunc: func(string) (io.Writer, error) {
+			return &errWriter{readFromN: math.MaxUint32 + 1}, nil
+		},
+	}
+	require.NoError(t, f.writeStreamsToZip(zw))
+	assert.Equal(t, []string{"xl/worksheets/sheet1.xml"}, f.zip64Entries)
+}
+
+func TestWriteTempFilesToZip(t *testing.T) {
+	const path = "xl/worksheets/sheet2.xml"
+	tmp := filepath.Join(t.TempDir(), "sheet2.xml")
+	require.NoError(t, os.WriteFile(tmp, []byte("test data"), 0o600))
+	f := NewFile()
+	f.tempFiles.Store(path, tmp)
+	t.Cleanup(func() {
+		assert.NoError(t, f.Close())
+	})
+	zw := &errZipWriter{
+		createFunc: func(string) (io.Writer, error) {
+			return &errWriter{writeN: math.MaxUint32 + 1}, nil
+		},
+	}
+	require.NoError(t, f.writeTempFilesToZip(zw))
+	assert.Equal(t, []string{path}, f.zip64Entries)
 }
 
 func TestClose(t *testing.T) {
