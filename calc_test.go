@@ -2924,6 +2924,7 @@ func TestCalcCellValue(t *testing.T) {
 		"ATANH(\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		// ATAN2
 		"ATAN2()":        {"#VALUE!", "ATAN2 requires 2 numeric arguments"},
+		"ATAN2(0,0)":     {"#DIV/0!", "#DIV/0!"},
 		"ATAN2(\"X\",0)": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		"ATAN2(0,\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		// BASE
