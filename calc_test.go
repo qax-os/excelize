@@ -2569,6 +2569,7 @@ func TestCalcCellValue(t *testing.T) {
 		"(1/0)":              {"#DIV/0!", "#DIV/0!"},
 		"(A1/0+B1/0)":        {"#DIV/0!", "#DIV/0!"},
 		"1^\"text\"":         {"#VALUE!", "#VALUE!"},
+		"10^400":             {"#NUM!", "#NUM!"},
 		"\"text\"^1":         {"#VALUE!", "#VALUE!"},
 		"1+\"text\"":         {"#VALUE!", "#VALUE!"},
 		"\"text\"+1":         {"#VALUE!", "#VALUE!"},
@@ -2999,6 +3000,7 @@ func TestCalcCellValue(t *testing.T) {
 		"EVEN(\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		// EXP
 		"EXP()":      {"#VALUE!", "EXP requires 1 numeric argument"},
+		"EXP(710)":   {"#NUM!", "#NUM!"},
 		"EXP(\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		// FACT
 		"FACT()":      {"#VALUE!", "FACT requires 1 numeric argument"},
@@ -3045,6 +3047,7 @@ func TestCalcCellValue(t *testing.T) {
 		"LCM(\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		// LN
 		"LN()":      {"#VALUE!", "LN requires 1 numeric argument"},
+		"LN(0)":     {"#NUM!", "#NUM!"},
 		"LN(\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		// LOG
 		"LOG()":        {"#VALUE!", "LOG requires at least 1 argument"},
