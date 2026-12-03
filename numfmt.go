@@ -7810,18 +7810,25 @@ func (nf *numberFormat) secondsHandler(token nfp.Token) {
 }
 
 // elapsedDateTimesHandler will be handling elapsed date and times types tokens
-// for a number format expression.
+// for a number format expression. The number of placeholder letters in the
+// token sets the minimum number of digits, so a value is padded with leading
+// zeros to that width (for example, 5 elapsed minutes with the "[mm]" code
+// displays as "05", the same zero padding Excel applies to the "mm" code).
 func (nf *numberFormat) elapsedDateTimesHandler(token nfp.Token) {
-	if strings.Contains(strings.ToUpper(token.TValue), "H") {
-		nf.result += fmt.Sprintf("%.f", math.Floor(nf.t.Sub(excel1900Epoc).Hours()))
+	tValue := strings.ToUpper(token.TValue)
+	elapsed := func(unit string, value float64) string {
+		return fmt.Sprintf("%0*.f", strings.Count(tValue, unit), math.Floor(value))
+	}
+	if strings.Contains(tValue, "H") {
+		nf.result += elapsed("H", nf.t.Sub(excel1900Epoc).Hours())
 		return
 	}
-	if strings.Contains(strings.ToUpper(token.TValue), "M") {
-		nf.result += fmt.Sprintf("%.f", math.Floor(nf.t.Sub(excel1900Epoc).Minutes()))
+	if strings.Contains(tValue, "M") {
+		nf.result += elapsed("M", nf.t.Sub(excel1900Epoc).Minutes())
 		return
 	}
-	if strings.Contains(strings.ToUpper(token.TValue), "S") {
-		nf.result += fmt.Sprintf("%.f", math.Floor(nf.t.Sub(excel1900Epoc).Seconds()))
+	if strings.Contains(tValue, "S") {
+		nf.result += elapsed("S", nf.t.Sub(excel1900Epoc).Seconds())
 		return
 	}
 }
