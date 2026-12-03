@@ -6373,6 +6373,35 @@ func TestCalcXLOOKUP(t *testing.T) {
 	}
 }
 
+func TestCalcNPV(t *testing.T) {
+	f := NewFile()
+	for i, value := range []int{-1000, 300, 400, 500} {
+		cell, err := CoordinatesToCellName(i+1, 1)
+		assert.NoError(t, err)
+		assert.NoError(t, f.SetCellValue("Sheet1", cell, value))
+	}
+	assert.NoError(t, f.SetCellFormula("Sheet1", "B2", "1/0"))
+	formulaList := map[string]string{
+		"NPV(0.1,A1:D1)":       "-19.1243767502221",
+		"NPV(0.1,A1,B1,C1,D1)": "-19.1243767502221",
+	}
+	calcError := map[string][]string{
+		"NPV(0.1,A2:B2)": {"#DIV/0!", "#DIV/0!"},
+	}
+	for formula, expected := range formulaList {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "H1", formula))
+		result, err := f.CalcCellValue("Sheet1", "H1")
+		assert.NoError(t, err, formula)
+		assert.Equal(t, expected, result, formula)
+	}
+	for formula, expected := range calcError {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "H1", formula))
+		result, err := f.CalcCellValue("Sheet1", "H1")
+		assert.Equal(t, expected[0], result, formula)
+		assert.EqualError(t, err, expected[1], formula)
+	}
+}
+
 func TestCalcXNPV(t *testing.T) {
 	cellData := [][]interface{}{
 		{nil, 0.05},
