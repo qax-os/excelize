@@ -1288,6 +1288,36 @@ func BenchmarkRows(b *testing.B) {
 	}
 }
 
+func TestRowsColumnTypes(t *testing.T) {
+	f := NewFile()
+	require.NoError(t, f.SetCellValue("Sheet1", "A1", 123))
+	require.NoError(t, f.SetCellValue("Sheet1", "B1", "00123"))
+	require.NoError(t, f.SetCellValue("Sheet1", "D1", true))
+	require.NoError(t, f.SetCellValue("Sheet1", "B2", "text"))
+	rows, err := f.Rows("Sheet1")
+	require.NoError(t, err)
+	require.True(t, rows.Next())
+	values, err := rows.Columns()
+	require.NoError(t, err)
+	types := rows.ColumnTypes()
+	require.Len(t, types, len(values))
+	assert.Equal(t, []string{"123", "00123", "", "TRUE"}, values)
+	assert.Equal(t, []CellType{
+		CellTypeUnset,
+		CellTypeSharedString,
+		CellTypeUnset,
+		CellTypeBool,
+	}, types)
+
+	require.True(t, rows.Next())
+	values, err = rows.Columns()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"", "text"}, values)
+	assert.Equal(t, []CellType{CellTypeUnset, CellTypeSharedString}, rows.ColumnTypes())
+	require.NoError(t, rows.Close())
+	require.NoError(t, f.Close())
+}
+
 // trimSliceSpace trim continually blank element in the tail of slice.
 func trimSliceSpace(s []string) []string {
 	for {

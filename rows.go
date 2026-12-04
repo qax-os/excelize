@@ -93,6 +93,7 @@ type Rows struct {
 	decoder                 *xml.Decoder
 	token                   xml.Token
 	curRowOpts, seekRowOpts RowOpts
+	cellTypes               []CellType
 }
 
 // Next will return true if it finds the next row element.
@@ -159,6 +160,7 @@ func (rows *Rows) Close() error {
 // data as a stream, returns each cell in a row as is, and will not skip empty
 // rows in the tail of the worksheet.
 func (rows *Rows) Columns(opts ...Options) ([]string, error) {
+	rows.cellTypes = nil
 	if rows.curRow > rows.seekRow {
 		return nil, nil
 	}
@@ -208,6 +210,13 @@ func (rows *Rows) Columns(opts ...Options) ([]string, error) {
 	return rowIterator.cells, rowIterator.err
 }
 
+// ColumnTypes returns the cell types of the row last read by Columns, aligned
+// with the values it returned. Cells without an explicit type attribute (for
+// example numeric cells) and gaps between valued cells are CellTypeUnset.
+func (rows *Rows) ColumnTypes() []CellType {
+	return rows.cellTypes
+}
+
 // extractRowOpts extract row element attributes.
 func extractRowOpts(attrs []xml.Attr) RowOpts {
 	rowOpts := RowOpts{Height: defaultRowHeight}
@@ -227,6 +236,15 @@ func extractRowOpts(attrs []xml.Attr) RowOpts {
 func appendSpace(l int, s []string) []string {
 	for i := 1; i < l; i++ {
 		s = append(s, "")
+	}
+	return s
+}
+
+// appendCellTypeSpace append unset cell types to slice by given length and
+// source slice, keeps the result aligned with appendSpace for []string.
+func appendCellTypeSpace(l int, s []CellType) []CellType {
+	for i := 1; i < l; i++ {
+		s = append(s, CellTypeUnset)
 	}
 	return s
 }
@@ -253,6 +271,7 @@ func (rows *Rows) rowXMLHandler(rowIterator *rowXMLIterator, xmlElement *xml.Sta
 		blank := rowIterator.cellCol - len(rowIterator.cells)
 		if val, _ := colCell.getValueFrom(rows.f, rows.sst, raw); val != "" || colCell.F != nil {
 			rowIterator.cells = append(appendSpace(blank, rowIterator.cells), val)
+			rows.cellTypes = append(appendCellTypeSpace(blank, rows.cellTypes), cellTypes[colCell.T])
 		}
 	}
 }
