@@ -772,6 +772,11 @@ func (sw *StreamWriter) Flush() error {
 	bulkAppendFields(&sw.rawData, sw.worksheet, 18, 39)
 	_, _ = sw.rawData.WriteString(sw.tableParts)
 	bulkAppendFields(&sw.rawData, sw.worksheet, 41, 41)
+	if sw.worksheet.ExtLst != nil {
+		_, _ = sw.rawData.WriteString(`<extLst>`)
+		_, _ = sw.rawData.WriteString(sw.worksheet.ExtLst.Ext)
+		_, _ = sw.rawData.WriteString(`</extLst>`)
+	}
 	_, _ = sw.rawData.WriteString(`</worksheet>`)
 	if err := sw.rawData.Flush(); err != nil {
 		return err

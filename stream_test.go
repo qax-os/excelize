@@ -556,3 +556,41 @@ func TestStreamWriterGetRowElement(t *testing.T) {
 		assert.False(t, ok)
 	}
 }
+
+func TestStreamWriterExtLst(t *testing.T) {
+	f := NewFile()
+	defer func() {
+		assert.NoError(t, f.Close())
+	}()
+	sw, err := f.NewStreamWriter("Sheet1")
+	assert.NoError(t, err)
+	for row := 1; row <= 3; row++ {
+		cell, err := CoordinatesToCellName(1, row)
+		assert.NoError(t, err)
+		assert.NoError(t, sw.SetRow(cell, []interface{}{row, row * 2}))
+	}
+	assert.NoError(t, f.AddSparkline("Sheet1", &SparklineOptions{
+		Location: []string{"C1"},
+		Range:    []string{"Sheet1!A1:B1"},
+	}))
+	assert.NoError(t, f.SetConditionalFormat("Sheet1", "A1:A3", []ConditionalFormatOptions{
+		{Type: "data_bar", Criteria: "=", MinType: "min", MaxType: "max", BarColor: "#638EC6", BarSolid: true},
+	}))
+	assert.NoError(t, sw.Flush())
+	assert.NoError(t, f.SaveAs(filepath.Join("test", "TestStreamWriterExtLst.xlsx")))
+
+	f2, err := OpenFile(filepath.Join("test", "TestStreamWriterExtLst.xlsx"))
+	assert.NoError(t, err)
+	defer func() {
+		assert.NoError(t, f2.Close())
+	}()
+	formats, err := f2.GetConditionalFormats("Sheet1")
+	assert.NoError(t, err)
+	assert.Len(t, formats["A1:A3"], 1)
+	assert.True(t, formats["A1:A3"][0].BarSolid)
+	ws, err := f2.workSheetReader("Sheet1")
+	assert.NoError(t, err)
+	if assert.NotNil(t, ws.ExtLst) {
+		assert.Contains(t, ws.ExtLst.Ext, "x14:sparklineGroups")
+	}
+}
