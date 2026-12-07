@@ -17714,9 +17714,15 @@ func (fn *formulaFuncs) NPV(argsList *list.List) formulaArg {
 	}
 	val, i := 0.0, 1
 	for arg := argsList.Front().Next(); arg != nil; arg = arg.Next() {
-		for _, value := range arg.Value.(formulaArg).ToList() {
-			num := value.ToNumber()
-			if value.Type == ArgEmpty || num.Type != ArgNumber {
+		for _, cell := range arg.Value.(formulaArg).ToList() {
+			if cell.Type == ArgError {
+				return cell
+			}
+			if cell.Type == ArgEmpty {
+				continue
+			}
+			num := cell.ToNumber()
+			if num.Type != ArgNumber {
 				continue
 			}
 			val += num.Number / math.Pow(1+rate.Number, float64(i))

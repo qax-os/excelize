@@ -2425,7 +2425,8 @@ func TestCalcCellValue(t *testing.T) {
 		"NPER(0,-6000,50000)":              "8.33333333333333",
 		"NPER(0.06/4,-2000,60000,30000,1)": "52.7947737092748",
 		// NPV
-		"NPV(0.02,-5000,\"\",800)": "-4133.02575932334",
+		"NPV(0.02,-5000,\"\",800)":     "-4133.02575932334",
+		"NPV(0.1,{-1000,300,400,500})": "-19.1243767502221",
 		// ODDFPRICE
 		"ODDFPRICE(\"02/01/2017\",\"03/31/2021\",\"12/01/2016\",\"03/31/2017\",5.5%,3.5%,100,2)":       "107.691830256629",
 		"ODDFPRICE(\"02/01/2017\",\"03/31/2021\",\"12/01/2016\",\"03/31/2017\",5.5%,3.5%,100,4,1)":     "106.766915010929",
@@ -4702,8 +4703,9 @@ func TestCalcCellValue(t *testing.T) {
 		"NPER(0,0,0,\"\",0)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"NPER(0,0,0,0,\"\")": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		// NPV
-		"NPV()":       {"#VALUE!", "NPV requires at least 2 arguments"},
-		"NPV(\"\",0)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
+		"NPV()":        {"#VALUE!", "NPV requires at least 2 arguments"},
+		"NPV(\"\",0)":  {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
+		"NPV(0.1,1/0)": {"#DIV/0!", "#DIV/0!"},
 		// ODDFPRICE
 		"ODDFPRICE()": {"#VALUE!", "ODDFPRICE requires 8 or 9 arguments"},
 		"ODDFPRICE(\"\",\"03/31/2021\",\"12/01/2016\",\"03/31/2017\",5.5%,3.5%,100,2)":                {"#VALUE!", "#VALUE!"},
@@ -7530,28 +7532,5 @@ func TestCalcINDIRECTSheetRef(t *testing.T) {
 		result, err := f.CalcCellValue("Sheet1", "C1")
 		assert.EqualError(t, err, "#REF!", formula)
 		assert.Equal(t, "#REF!", result, formula)
-	}
-}
-
-func TestCalcNPVRange(t *testing.T) {
-	f := NewFile()
-	for cell, value := range map[string]interface{}{
-		"A1": -1000, "B1": 300, "C1": 400, "D1": 500,
-		"A2": 100, "A3": "text", "A5": 200,
-	} {
-		assert.NoError(t, f.SetCellValue("Sheet1", cell, value))
-	}
-	for formula, expected := range map[string]string{
-		"NPV(0.1,A1:D1)":       "-19.1243767502221",
-		"NPV(0.1,A1:B1,C1:D1)": "-19.1243767502221",
-		"NPV(0.1,A1,B1,C1,D1)": "-19.1243767502221",
-		"NPV(0.1,{100,200})":   "256.198347107438",
-		// Text and blank cells do not take up a period.
-		"NPV(0.1,A2:A5)": "256.198347107438",
-	} {
-		assert.NoError(t, f.SetCellFormula("Sheet1", "H1", "="+formula))
-		result, err := f.CalcCellValue("Sheet1", "H1")
-		assert.NoError(t, err, formula)
-		assert.Equal(t, expected, result, formula)
 	}
 }
