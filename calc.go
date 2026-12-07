@@ -1067,6 +1067,9 @@ func (f *File) evalInfixExp(ctx *calcContext, sheet, cell string, tokens []efp.T
 				s.inArray, s.formulaArray = true, [][]formulaArg{}
 			case "ARRAYROW":
 				s.inArrayRow, s.formulaArrayRow = true, []formulaArg{}
+				if s.opfStack.Len() > 0 {
+					s.opftStack.Push(token)
+				}
 			default:
 				s.opfStack.Push(token)
 				s.argsStack.Push(list.New().Init())
@@ -1180,15 +1183,41 @@ func (f *File) resolveRangeToken(ctx *calcContext, sheet string, token efp.Token
 	return f.parseReference(ctx, sheet, token.TValue)
 }
 
-// collectArrayToken collects the token of an array constant: an operand is
-// appended to the current row, the end of a row appends the row to the array,
-// and the end of the array pushes the matrix to the argument list. It returns
-// false if the token does not belong to an array constant.
+// flushArrayElement evaluates any pending operators for the current array
+// constant element (up to the ARRAYROW separator) and appends the resulting
+// operand to the current row.
+func (s *infixEvalState) flushArrayElement() {
+	for !s.opftStack.Empty() {
+		topOpt := s.opftStack.Peek().(efp.Token)
+		if isFunctionStartToken(topOpt) && topOpt.TValue == "ARRAYROW" {
+			break
+		}
+		if err := calculate(s.opfdStack, topOpt); err != nil {
+			s.opfdStack.Push(newErrorFormulaArg(err.Error(), err.Error()))
+		}
+		s.opftStack.Pop()
+	}
+	if !s.opfdStack.Empty() {
+		s.formulaArrayRow = append(s.formulaArrayRow, s.opfdStack.Pop().(formulaArg))
+	}
+}
+
+// collectArrayToken collects the token of an array constant: an argument
+// separator flushes the current element, the end of a row flushes the last
+// element and appends the row to the array, and the end of the array pushes
+// the matrix to the argument list. It returns false if the token does not
+// belong to an array constant.
 func (s *infixEvalState) collectArrayToken(token efp.Token) bool {
 	switch {
-	case s.inArrayRow && isOperand(token):
-		s.formulaArrayRow = append(s.formulaArrayRow, s.opfdStack.Pop().(formulaArg))
+	case s.inArrayRow && token.TType == efp.TokenTypeArgument:
+		s.flushArrayElement()
 	case s.inArrayRow && isFunctionStopToken(token):
+		s.flushArrayElement()
+		if !s.opftStack.Empty() {
+			if topOpt := s.opftStack.Peek().(efp.Token); isFunctionStartToken(topOpt) && topOpt.TValue == "ARRAYROW" {
+				s.opftStack.Pop()
+			}
+		}
 		s.formulaArray = append(s.formulaArray, s.formulaArrayRow)
 		s.inArrayRow = false
 	case s.inArray && isFunctionStopToken(token):
@@ -18068,12 +18097,20 @@ func (fn *formulaFuncs) NPV(argsList *list.List) formulaArg {
 	}
 	val, i := 0.0, 1
 	for arg := argsList.Front().Next(); arg != nil; arg = arg.Next() {
-		num := arg.Value.(formulaArg).ToNumber()
-		if num.Type != ArgNumber {
-			continue
+		for _, cell := range arg.Value.(formulaArg).ToList() {
+			if cell.Type == ArgError {
+				return cell
+			}
+			if cell.Type == ArgEmpty {
+				continue
+			}
+			num := cell.ToNumber()
+			if num.Type != ArgNumber {
+				continue
+			}
+			val += num.Number / math.Pow(1+rate.Number, float64(i))
+			i++
 		}
-		val += num.Number / math.Pow(1+rate.Number, float64(i))
-		i++
 	}
 	return newNumberFormulaArg(val)
 }

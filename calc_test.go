@@ -927,6 +927,9 @@ func TestCalcCellValue(t *testing.T) {
 		"SUM({1,2,3,4,\"\"})":                "10",
 		"SUM(OR(1))":                         "1",
 		"SUM(({1,2;3,4}))":                   "10",
+		"SUM({-1,2,-3,4})":                   "2",
+		"SUM(({-1,2;-3,4}))":                 "2",
+		"SUM({10%,-20%,30%})":                "0.2",
 		"SUM(D1,C2)":                         "0",
 		"SUM(C2:F2)":                         "36693",
 		"SUM({\"5\"},C2)":                    "0",
@@ -2467,7 +2470,8 @@ func TestCalcCellValue(t *testing.T) {
 		"NPER(0,-6000,50000)":              "8.33333333333333",
 		"NPER(0.06/4,-2000,60000,30000,1)": "52.7947737092748",
 		// NPV
-		"NPV(0.02,-5000,\"\",800)": "-4133.02575932334",
+		"NPV(0.02,-5000,\"\",800)":     "-4133.02575932334",
+		"NPV(0.1,{-1000,300,400,500})": "-19.1243767502221",
 		// ODDFPRICE
 		"ODDFPRICE(\"02/01/2017\",\"03/31/2021\",\"12/01/2016\",\"03/31/2017\",5.5%,3.5%,100,2)":       "107.691830256629",
 		"ODDFPRICE(\"02/01/2017\",\"03/31/2021\",\"12/01/2016\",\"03/31/2017\",5.5%,3.5%,100,4,1)":     "106.766915010929",
@@ -4796,8 +4800,11 @@ func TestCalcCellValue(t *testing.T) {
 		"NPER(0,0,0,\"\",0)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"NPER(0,0,0,0,\"\")": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		// NPV
-		"NPV()":       {"#VALUE!", "NPV requires at least 2 arguments"},
-		"NPV(\"\",0)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
+		"NPV()":              {"#VALUE!", "NPV requires at least 2 arguments"},
+		"NPV(\"\",0)":        {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
+		"NPV(0.1,1/0)":       {"#DIV/0!", "#DIV/0!"},
+		"NPV(0.1,A4:A5,1/0)": {"#DIV/0!", "#DIV/0!"},
+		"NPV(0.1,{-,1})":     {ErrInvalidFormula.Error(), ErrInvalidFormula.Error()},
 		// ODDFPRICE
 		"ODDFPRICE()": {"#VALUE!", "ODDFPRICE requires 8 or 9 arguments"},
 		"ODDFPRICE(\"\",\"03/31/2021\",\"12/01/2016\",\"03/31/2017\",5.5%,3.5%,100,2)":                {"#VALUE!", "#VALUE!"},
