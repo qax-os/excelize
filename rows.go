@@ -162,13 +162,13 @@ func (rows *Rows) Close() error {
 func (rows *Rows) Columns(opts ...Options) ([]string, error) {
 	rows.cellTypes = nil
 	if rows.curRow > rows.seekRow {
-		return nil, nil
+		return rows.columnResult(nil, nil)
 	}
 	var rowIterator rowXMLIterator
 	var token xml.Token
 	rows.rawCellValue = rows.f.getOptions(opts...).RawCellValue
 	if rows.sst, rowIterator.err = rows.f.sharedStringsReader(); rowIterator.err != nil {
-		return rowIterator.cells, rowIterator.err
+		return rows.columnResult(rowIterator.cells, rowIterator.err)
 	}
 	for {
 		if rows.token != nil {
@@ -183,7 +183,7 @@ func (rows *Rows) Columns(opts ...Options) ([]string, error) {
 				rowNum := 0
 				if rowNum, rowIterator.err = attrValToInt("r", xmlElement.Attr); rowNum > TotalRows {
 					rows.err, rows.token = ErrMaxRows, nil
-					return rowIterator.cells, rows.err
+					return rows.columnResult(rowIterator.cells, rows.err)
 				} else if rowNum != 0 {
 					rows.curRow = rowNum
 				} else if rows.token == nil {
@@ -193,26 +193,36 @@ func (rows *Rows) Columns(opts ...Options) ([]string, error) {
 				rows.seekRowOpts = extractRowOpts(xmlElement.Attr)
 				if rows.curRow > rows.seekRow {
 					rows.token = nil
-					return rowIterator.cells, rowIterator.err
+					return rows.columnResult(rowIterator.cells, rowIterator.err)
 				}
 			}
 			if rows.rowXMLHandler(&rowIterator, &xmlElement, rows.rawCellValue); rowIterator.err != nil {
 				rows.token = nil
-				return rowIterator.cells, rowIterator.err
+				return rows.columnResult(rowIterator.cells, rowIterator.err)
 			}
 			rows.token = nil
 		case xml.EndElement:
 			if xmlElement.Name.Local == "sheetData" {
-				return rowIterator.cells, rowIterator.err
+				return rows.columnResult(rowIterator.cells, rowIterator.err)
 			}
 		}
 	}
-	return rowIterator.cells, rowIterator.err
+	return rows.columnResult(rowIterator.cells, rowIterator.err)
+}
+
+// columnResult aligns the cached cell types with the values returned by
+// Columns and returns the result.
+func (rows *Rows) columnResult(cells []string, err error) ([]string, error) {
+	if len(rows.cellTypes) > len(cells) {
+		rows.cellTypes = rows.cellTypes[:len(cells)]
+	}
+	return cells, err
 }
 
 // ColumnTypes returns the cell types of the row last read by Columns, aligned
-// with the values it returned. Cells without an explicit type attribute (for
-// example numeric cells) and gaps between valued cells are CellTypeUnset.
+// with the values it returned. Explicitly written cells keep their stored type
+// even when the value is empty; skipped columns and cells without an explicit
+// type attribute are CellTypeUnset.
 func (rows *Rows) ColumnTypes() []CellType {
 	return rows.cellTypes
 }
@@ -240,13 +250,13 @@ func appendSpace(l int, s []string) []string {
 	return s
 }
 
-// appendCellTypeSpace append unset cell types to slice by given length and
-// source slice, keeps the result aligned with appendSpace for []string.
-func appendCellTypeSpace(l int, s []CellType) []CellType {
-	for i := 1; i < l; i++ {
-		s = append(s, CellTypeUnset)
+// setCellType records the type for the given 1-based column, filling skipped
+// columns with CellTypeUnset so that indices stay aligned with Columns.
+func (rows *Rows) setCellType(col int, cellType CellType) {
+	for len(rows.cellTypes) < col {
+		rows.cellTypes = append(rows.cellTypes, CellTypeUnset)
 	}
-	return s
+	rows.cellTypes[col-1] = cellType
 }
 
 // rowXMLIterator defined runtime use field for the worksheet row SAX parser.
@@ -268,10 +278,10 @@ func (rows *Rows) rowXMLHandler(rowIterator *rowXMLIterator, xmlElement *xml.Sta
 				return
 			}
 		}
+		rows.setCellType(rowIterator.cellCol, cellTypes[colCell.T])
 		blank := rowIterator.cellCol - len(rowIterator.cells)
 		if val, _ := colCell.getValueFrom(rows.f, rows.sst, raw); val != "" || colCell.F != nil {
 			rowIterator.cells = append(appendSpace(blank, rowIterator.cells), val)
-			rows.cellTypes = append(appendCellTypeSpace(blank, rows.cellTypes), cellTypes[colCell.T])
 		}
 	}
 }

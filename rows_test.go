@@ -1292,6 +1292,7 @@ func TestRowsColumnTypes(t *testing.T) {
 	f := NewFile()
 	require.NoError(t, f.SetCellValue("Sheet1", "A1", 123))
 	require.NoError(t, f.SetCellValue("Sheet1", "B1", "00123"))
+	require.NoError(t, f.SetCellStr("Sheet1", "C1", ""))
 	require.NoError(t, f.SetCellValue("Sheet1", "D1", true))
 	require.NoError(t, f.SetCellValue("Sheet1", "B2", "text"))
 	rows, err := f.Rows("Sheet1")
@@ -1305,7 +1306,7 @@ func TestRowsColumnTypes(t *testing.T) {
 	assert.Equal(t, []CellType{
 		CellTypeUnset,
 		CellTypeSharedString,
-		CellTypeUnset,
+		CellTypeSharedString,
 		CellTypeBool,
 	}, types)
 
