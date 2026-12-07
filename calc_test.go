@@ -632,6 +632,7 @@ func TestCalcCellValue(t *testing.T) {
 		"GCD(0,8,12)":   "4",
 		"GCD(7,2)":      "1",
 		"GCD(1,GCD(1))": "1",
+		"GCD(A2:A3,4)":  "1",
 		// INT
 		"INT(100.9)":  "100",
 		"INT(5.22)":   "5",
@@ -652,6 +653,7 @@ func TestCalcCellValue(t *testing.T) {
 		// LCM
 		"LCM(1,5)":        "5",
 		"LCM(15,10,25)":   "150",
+		"LCM(A1:A3)":      "6",
 		"LCM(1,8,12)":     "24",
 		"LCM(7,2)":        "14",
 		"LCM(7)":          "7",
@@ -720,6 +722,7 @@ func TestCalcCellValue(t *testing.T) {
 		"MULTINOMIAL(3,1,2,5)":        "27720",
 		"MULTINOMIAL(\"\",3,1,2,5)":   "27720",
 		"MULTINOMIAL(MULTINOMIAL(1))": "1",
+		"MULTINOMIAL(A1:A3)":          "60",
 		// _xlfn.MUNIT
 		"_xlfn.MUNIT(4)":     "1",
 		"_xlfn.MUNIT(255)":   "1",
@@ -1011,6 +1014,8 @@ func TestCalcCellValue(t *testing.T) {
 		// Statistical Functions
 		// AVEDEV
 		"AVEDEV(1,2)":          "0.5",
+		"AVEDEV(B1:B2)":        "0.5",
+		"AVEDEV(A1:A3,B1:B2)":  "1.2",
 		"AVERAGE(A1:A4,B1:B4)": "2.5",
 		// AVERAGE
 		"AVERAGE(INT(1))": "1",
