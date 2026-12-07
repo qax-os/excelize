@@ -5272,7 +5272,7 @@ func format(value, numFmt string, date1904 bool, cellType CellType, opts *Option
 		}
 		if nf.isNumeric {
 			switch section.Type {
-			case nfp.TokenSectionPositive:
+			case nfp.TokenSectionPositive, nfp.TokenSectionZero:
 				return nf.alignmentHandler(nf.positiveHandler())
 			default:
 				return nf.alignmentHandler(nf.negativeHandler())
@@ -5611,7 +5611,17 @@ func (nf *numberFormat) numberHandler() string {
 	if result = fmt.Sprintf(fmtCode, math.Abs(num)); nf.useCommaSep {
 		result = printCommaSep(result)
 	}
-	return nf.printNumberLiteral(result)
+	return nf.printNumberLiteral(nf.trimZeroIntPart(result))
+}
+
+// trimZeroIntPart removes the leading zero integer part from the pre-formatted
+// number text. A zero integer part is an insignificant digit, only the "0"
+// placeholder displays it.
+func (nf *numberFormat) trimZeroIntPart(text string) string {
+	if nf.intPadding == 0 && !nf.useFraction && !nf.useScientificNotation && strings.HasPrefix(text, "0") {
+		return text[1:]
+	}
+	return text
 }
 
 // dateTimeHandler handling data and time number format expression for a
@@ -7800,18 +7810,25 @@ func (nf *numberFormat) secondsHandler(token nfp.Token) {
 }
 
 // elapsedDateTimesHandler will be handling elapsed date and times types tokens
-// for a number format expression.
+// for a number format expression. The number of placeholder letters in the
+// token sets the minimum number of digits, so a value is padded with leading
+// zeros to that width (for example, 5 elapsed minutes with the "[mm]" code
+// displays as "05", the same zero padding Excel applies to the "mm" code).
 func (nf *numberFormat) elapsedDateTimesHandler(token nfp.Token) {
-	if strings.Contains(strings.ToUpper(token.TValue), "H") {
-		nf.result += fmt.Sprintf("%.f", math.Floor(nf.t.Sub(excel1900Epoc).Hours()))
+	tValue := strings.ToUpper(token.TValue)
+	elapsed := func(unit string, value float64) string {
+		return fmt.Sprintf("%0*.f", strings.Count(tValue, unit), math.Floor(value))
+	}
+	if strings.Contains(tValue, "H") {
+		nf.result += elapsed("H", nf.t.Sub(excel1900Epoc).Hours())
 		return
 	}
-	if strings.Contains(strings.ToUpper(token.TValue), "M") {
-		nf.result += fmt.Sprintf("%.f", math.Floor(nf.t.Sub(excel1900Epoc).Minutes()))
+	if strings.Contains(tValue, "M") {
+		nf.result += elapsed("M", nf.t.Sub(excel1900Epoc).Minutes())
 		return
 	}
-	if strings.Contains(strings.ToUpper(token.TValue), "S") {
-		nf.result += fmt.Sprintf("%.f", math.Floor(nf.t.Sub(excel1900Epoc).Seconds()))
+	if strings.Contains(tValue, "S") {
+		nf.result += elapsed("S", nf.t.Sub(excel1900Epoc).Seconds())
 		return
 	}
 }
@@ -7909,6 +7926,13 @@ func (nf *numberFormat) getValueSectionType(value string) (float64, string) {
 		return 0, nfp.TokenSectionText
 	}
 	number, _ := strconv.ParseFloat(value, 64)
+	if number == 0 {
+		for _, sec := range nf.section {
+			if sec.Type == nfp.TokenSectionZero {
+				return number, nfp.TokenSectionZero
+			}
+		}
+	}
 	if number >= 0 {
 		return number, nfp.TokenSectionPositive
 	}
