@@ -729,6 +729,7 @@ func TestCalcCellValue(t *testing.T) {
 		"ODD(1.22)":   "3",
 		"ODD(1.22+4)": "7",
 		"ODD(0)":      "1",
+		"ODD(0.5)":    "1",
 		"ODD(-1.3)":   "-3",
 		"ODD(-10)":    "-11",
 		"ODD(-3)":     "-3",

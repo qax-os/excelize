@@ -5408,7 +5408,7 @@ func (fn *formulaFuncs) ODD(argsList *list.List) formulaArg {
 	if number.Type == ArgError {
 		return number
 	}
-	if number.Number == 0 {
+	if number.Number >= 0 && number.Number < 1 {
 		return newNumberFormulaArg(1)
 	}
 	sign := math.Signbit(number.Number)
