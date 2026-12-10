@@ -1,6 +1,8 @@
 package excelize
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -1000,6 +1002,37 @@ func TestAddIgnoredErrors(t *testing.T) {
 	assert.Equal(t, ErrParameterInvalid, f.AddIgnoredErrors("Sheet1", "", IgnoredErrorsEvalError))
 
 	assert.NoError(t, f.SaveAs(filepath.Join("test", "TestAddIgnoredErrors.xlsx")))
+	assert.NoError(t, f.Close())
+}
+
+func TestGetOLEObjectStreamSize(t *testing.T) {
+	f := NewFile()
+	img := filepath.Join("test", "images", "excel.png")
+	content, err := os.ReadFile(img)
+	assert.NoError(t, err)
+	assert.NoError(t, f.AddEmbeddedObject("Sheet1", &EmbeddedObject{
+		Cell:          "A1",
+		Name:          path.Base(img),
+		File:          content,
+		Icon:          content,
+		IconExtension: path.Ext(img),
+	}))
+	raw, ok := f.Pkg.Load("xl/embeddings/oleObject1.bin")
+	assert.True(t, ok)
+	oleObject := raw.([]byte)
+	// Locate the "\x01Ole10Native" directory entry by its UTF-16LE name
+	name := []byte{0x01, 0x00}
+	for _, c := range "Ole10Native" {
+		name = append(name, byte(c), 0x00)
+	}
+	idx := bytes.Index(oleObject, name)
+	assert.NotEqual(t, -1, idx)
+	// Test get embedded objects with a stream size larger than the OLE object
+	tampered := append([]byte(nil), oleObject...)
+	binary.LittleEndian.PutUint32(tampered[idx+120:idx+124], uint32(len(oleObject)+1))
+	f.Pkg.Store("xl/embeddings/oleObject1.bin", tampered)
+	_, err = f.GetEmbeddedObjects("Sheet1")
+	assert.Equal(t, ErrWorkbookFileFormat, err)
 	assert.NoError(t, f.Close())
 }
 
