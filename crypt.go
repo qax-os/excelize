@@ -24,13 +24,10 @@ import (
 	"encoding/binary"
 	"encoding/xml"
 	"hash"
-	"math"
-	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 
-	"github.com/richardlehane/mscfb"
+	"github.com/b0r1ssh/cfb"
 	"golang.org/x/crypto/md4"
 	"golang.org/x/crypto/ripemd160"
 	"golang.org/x/text/encoding/unicode"
@@ -39,10 +36,6 @@ import (
 var (
 	blockKey                    = []byte{0x14, 0x6e, 0x0b, 0xe7, 0xab, 0xac, 0xd0, 0xd6} // Block keys used for encryption
 	oleIdentifier               = []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}
-	headerCLSID                 = make([]byte, 16)
-	difSect                     = -4
-	endOfChain                  = -2
-	fatSect                     = -3
 	iterCount                   = 50000
 	packageEncryptionChunkSize  = 4096
 	packageOffset               = 8 // First 8 bytes are the size of the stream
@@ -142,7 +135,7 @@ type encryption struct {
 // standard encryption. Support cryptographic algorithm: MD4, MD5, RIPEMD-160,
 // SHA1, SHA256, SHA384 and SHA512 currently.
 func Decrypt(raw []byte, opts *Options) (packageBuf []byte, err error) {
-	doc, err := mscfb.New(bytes.NewReader(raw))
+	doc, err := cfb.Open(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return
 	}
@@ -151,7 +144,7 @@ func Decrypt(raw []byte, opts *Options) (packageBuf []byte, err error) {
 		maxStreamSize = min(int64(len(raw)), MaxCFBStreamSizeV3)
 	}
 	var encryptionInfoBuf, encryptedPackageBuf []byte
-	if encryptionInfoBuf, encryptedPackageBuf, err = extractPart(doc, maxStreamSize); err != nil {
+	if encryptionInfoBuf, encryptedPackageBuf, err = extractPart(doc.Root, maxStreamSize); err != nil {
 		return
 	}
 	mechanism, err := encryptionMechanism(encryptionInfoBuf)
@@ -183,38 +176,52 @@ func Encrypt(raw []byte, opts *Options) ([]byte, error) {
 	encryptedPackage := make([]byte, 8)
 	binary.LittleEndian.PutUint64(encryptedPackage, uint64(len(raw)))
 	encryptedPackage = append(encryptedPackage, encryptor.encrypt(raw)...)
-	// Create a new CFB
-	compoundFile := &cfb{
-		paths:   []string{"Root Entry/"},
-		sectors: []sector{{name: "Root Entry", typeID: 5}},
-	}
-	compoundFile.put("EncryptionInfo", encryptionInfoBuffer)
-	compoundFile.put("EncryptedPackage", encryptedPackage)
-	return compoundFile.write(), nil
+	return writeCompoundFile(cfb.CLSID{},
+		cfbStream{"EncryptionInfo", encryptionInfoBuffer},
+		cfbStream{"EncryptedPackage", encryptedPackage})
 }
 
-// extractPart extract data from storage by specified part name.
-func extractPart(doc *mscfb.Reader, maxStreamSize int64) ([]byte, []byte, error) {
-	var encryptionInfoBuf, encryptedPackageBuf []byte
-	for entry, err := doc.Next(); err == nil; entry, err = doc.Next() {
-		switch entry.Name {
-		case "EncryptionInfo", "EncryptedPackage":
-			if entry.Size < 0 || maxStreamSize < entry.Size {
-				return encryptionInfoBuf, encryptedPackageBuf, ErrWorkbookFileFormat
-			}
-			buf := make([]byte, entry.Size)
-			if _, err := doc.Read(buf); err != nil {
-				return encryptionInfoBuf, encryptedPackageBuf, err
-			}
-			if entry.Name == "EncryptionInfo" {
-				encryptionInfoBuf = buf
-			}
-			if entry.Name == "EncryptedPackage" {
-				encryptedPackageBuf = buf
-			}
+// cfbStream is a stream to store in the root storage of a compound file.
+type cfbStream struct {
+	name string
+	data []byte
+}
+
+// writeCompoundFile creates a compound file binary (CFB) whose root storage
+// has the given class identifier and holds the given streams.
+func writeCompoundFile(clsID cfb.CLSID, streams ...cfbStream) ([]byte, error) {
+	root := cfb.NewRoot()
+	root.SetCLSID(clsID)
+	for _, stream := range streams {
+		if err := root.AddStream(stream.name, stream.data); err != nil {
+			return nil, err
 		}
 	}
-	return encryptionInfoBuf, encryptedPackageBuf, nil
+	var buf bytes.Buffer
+	if _, err := root.WriteTo(&buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// extractPart extract the EncryptionInfo and EncryptedPackage streams from the
+// root storage of the compound file.
+func extractPart(root *cfb.Entry, maxStreamSize int64) (encryptionInfoBuf, encryptedPackageBuf []byte, err error) {
+	read := func(name string) ([]byte, error) {
+		entry := root.Find(name)
+		if entry == nil || entry.IsStorage() {
+			return nil, nil
+		}
+		if entry.Size > uint64(maxStreamSize) {
+			return nil, ErrWorkbookFileFormat
+		}
+		return entry.Bytes()
+	}
+	if encryptionInfoBuf, err = read("EncryptionInfo"); err != nil {
+		return
+	}
+	encryptedPackageBuf, err = read("EncryptedPackage")
+	return
 }
 
 // encryptionMechanism parse password-protected documents created mechanism.
@@ -385,22 +392,25 @@ func (e *encryption) standardKeyEncryption(password string) ([]byte, error) {
 	if countUTF16String(password) == 0 || countUTF16String(password) > MaxFieldLength {
 		return nil, ErrPasswordLengthInvalid
 	}
-	var storage cfb
-	storage.writeUint16(0x0003)
-	storage.writeUint16(0x0002)
-	storage.writeUint32(0x24)
-	storage.writeUint32(0xA4)
-	storage.writeUint32(0x24)
-	storage.writeUint32(0x00)
-	storage.writeUint32(0x660E)
-	storage.writeUint32(0x8004)
-	storage.writeUint32(0x80)
-	storage.writeUint32(0x18)
-	storage.writeUint64(0x00)
+	storage := make([]byte, 0, 0xC8)
+	storage = binary.LittleEndian.AppendUint16(storage, 0x0003)
+	storage = binary.LittleEndian.AppendUint16(storage, 0x0002)
+	storage = binary.LittleEndian.AppendUint32(storage, 0x24)
+	storage = binary.LittleEndian.AppendUint32(storage, 0xA4)
+	storage = binary.LittleEndian.AppendUint32(storage, 0x24)
+	storage = binary.LittleEndian.AppendUint32(storage, 0x00)
+	storage = binary.LittleEndian.AppendUint32(storage, 0x660E)
+	storage = binary.LittleEndian.AppendUint32(storage, 0x8004)
+	storage = binary.LittleEndian.AppendUint32(storage, 0x80)
+	storage = binary.LittleEndian.AppendUint32(storage, 0x18)
+	storage = binary.LittleEndian.AppendUint64(storage, 0x00)
 	providerName := "Microsoft Enhanced RSA and AES Cryptographic Provider (Prototype)"
-	storage.writeStrings(providerName)
-	storage.writeUint16(0x00)
-	storage.writeUint32(0x10)
+	encoder := unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewEncoder()
+	if provider, err := encoder.Bytes([]byte(providerName)); err == nil {
+		storage = append(storage, provider...)
+	}
+	storage = binary.LittleEndian.AppendUint16(storage, 0x00)
+	storage = binary.LittleEndian.AppendUint32(storage, 0x10)
 	keyDataSaltValue, _ := randomBytes(16)
 	verifierHashInput, _ := randomBytes(16)
 	e.SaltValue = keyDataSaltValue
@@ -411,12 +421,11 @@ func (e *encryption) standardKeyEncryption(password string) ([]byte, error) {
 	verifierHashInputKey := hashing("sha1", verifierHashInput)
 	e.EncryptedVerifierHashInput = e.encrypt(verifierHashInput)
 	e.EncryptedVerifierHashValue = e.encrypt(verifierHashInputKey)
-	storage.writeBytes(e.SaltValue)
-	storage.writeBytes(e.EncryptedVerifierHashInput)
-	storage.writeUint32(0x14)
-	storage.writeBytes(e.EncryptedVerifierHashValue)
-	storage.position = 0
-	return storage.stream, nil
+	storage = append(storage, e.SaltValue...)
+	storage = append(storage, e.EncryptedVerifierHashInput...)
+	storage = binary.LittleEndian.AppendUint32(storage, 0x14)
+	storage = append(storage, e.EncryptedVerifierHashValue...)
+	return storage, nil
 }
 
 // ECMA-376 Agile Encryption
@@ -676,398 +685,4 @@ func genISOPasswdHash(passwd, hashAlgorithm, salt string, spinCount int) (hashVa
 	}
 	hashValue, saltValue = base64.StdEncoding.EncodeToString(key), base64.StdEncoding.EncodeToString(s)
 	return
-}
-
-// Compound File Binary Implements
-
-// cfb structure is used for the compound file binary (CFB) file format writer.
-type cfb struct {
-	stream   []byte
-	position int
-	paths    []string
-	sectors  []sector
-}
-
-// sector structure used for FAT, directory, miniFAT, and miniStream sectors.
-type sector struct {
-	clsID, content                             []byte
-	name                                       string
-	C, L, R, color, size, start, state, typeID int
-}
-
-// writeBytes write bytes in the stream by a given value with an offset.
-func (c *cfb) writeBytes(value []byte) {
-	pos := c.position
-	for i := 0; i < len(value); i++ {
-		for j := len(c.stream); j <= i+pos; j++ {
-			c.stream = append(c.stream, 0)
-		}
-		c.stream[i+pos] = value[i]
-	}
-	c.position = pos + len(value)
-}
-
-// writeUint16 write an uint16 data type bytes in the stream by a given value
-// with an offset.
-func (c *cfb) writeUint16(value int) {
-	buf := make([]byte, 2)
-	binary.LittleEndian.PutUint16(buf, uint16(value))
-	c.writeBytes(buf)
-}
-
-// writeUint32 write an uint32 data type bytes in the stream by a given value
-// with an offset.
-func (c *cfb) writeUint32(value int) {
-	buf := make([]byte, 4)
-	binary.LittleEndian.PutUint32(buf, uint32(value))
-	c.writeBytes(buf)
-}
-
-// writeUint64 write an uint64 data type bytes in the stream by a given value
-// with an offset.
-func (c *cfb) writeUint64(value int) {
-	buf := make([]byte, 8)
-	binary.LittleEndian.PutUint64(buf, uint64(value))
-	c.writeBytes(buf)
-}
-
-// writeStrings write strings in the stream by a given value with an offset.
-func (c *cfb) writeStrings(value string) {
-	encoder := unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewEncoder()
-	buffer, err := encoder.Bytes([]byte(value))
-	if err != nil {
-		return
-	}
-	c.writeBytes(buffer)
-}
-
-// put provides a function to add an entry to compound file by given entry name
-// and raw bytes.
-func (c *cfb) put(name string, content []byte) {
-	path := c.paths[0]
-	if len(path) <= len(name) && name[:len(path)] == path {
-		path = name
-	} else {
-		if len(path) > 0 && string(path[len(path)-1]) != "/" {
-			path += "/"
-		}
-		path = strings.ReplaceAll(path+name, "//", "/")
-	}
-	file := sector{name: path, typeID: 2, content: content, size: len(content)}
-	c.sectors = append(c.sectors, file)
-	c.paths = append(c.paths, path)
-}
-
-// compare provides a function to compare object path, each set of sibling
-// objects in one level of the containment hierarchy (all child objects under
-// a storage object) is represented as a red-black tree. The parent object of
-// this set of siblings will have a pointer to the top of this tree.
-func (c *cfb) compare(left, right string) int {
-	L, R, i, j := strings.Split(left, "/"), strings.Split(right, "/"), 0, 0
-	for Z := int(math.Min(float64(len(L)), float64(len(R)))); i < Z; i++ {
-		if j = len(L[i]) - len(R[i]); j != 0 {
-			return j
-		}
-		if L[i] != R[i] {
-			if L[i] < R[i] {
-				return -1
-			}
-			return 1
-		}
-	}
-	return len(L) - len(R)
-}
-
-// prepare provides a function to prepare object before write stream.
-func (c *cfb) prepare() {
-	type object struct {
-		path   string
-		sector sector
-	}
-	var objects []object
-	for i := 0; i < len(c.paths); i++ {
-		if c.sectors[i].typeID == 0 {
-			continue
-		}
-		objects = append(objects, object{path: c.paths[i], sector: c.sectors[i]})
-	}
-	sort.Slice(objects, func(i, j int) bool {
-		return c.compare(objects[i].path, objects[j].path) == 0
-	})
-	c.paths, c.sectors = []string{}, []sector{}
-	for i := 0; i < len(objects); i++ {
-		c.paths = append(c.paths, objects[i].path)
-		c.sectors = append(c.sectors, objects[i].sector)
-	}
-	for i := 0; i < len(objects); i++ {
-		sector, path := &c.sectors[i], c.paths[i]
-		sector.name, sector.color = filepath.Base(path), 1
-		sector.L, sector.R, sector.C = -1, -1, -1
-		sector.size, sector.start = len(sector.content), 0
-		if len(sector.clsID) == 0 {
-			sector.clsID = headerCLSID
-		}
-		if i == 0 {
-			sector.C = -1
-			if len(objects) > 1 {
-				sector.C = 1
-			}
-			sector.size, sector.typeID = 0, 5
-		} else {
-			if len(c.paths) > i+1 && filepath.Dir(c.paths[i+1]) == filepath.Dir(path) {
-				sector.R = i + 1
-			}
-			sector.typeID = 2
-		}
-	}
-}
-
-// locate provides a function to locate sectors location and size of the
-// compound file.
-func (c *cfb) locate() []int {
-	var miniStreamSectorSize, FATSectorSize int
-	for i := 0; i < len(c.sectors); i++ {
-		sector := c.sectors[i]
-		if len(sector.content) == 0 {
-			continue
-		}
-		size := len(sector.content)
-		if size > 0 {
-			if size < 0x1000 {
-				miniStreamSectorSize += (size + 0x3F) >> 6
-			} else {
-				FATSectorSize += (size + 0x01FF) >> 9
-			}
-		}
-	}
-	directorySectors := (len(c.paths) + 3) >> 2
-	miniStreamSectors := (miniStreamSectorSize + 7) >> 3
-	miniFATSectors := (miniStreamSectorSize + 0x7F) >> 7
-	sectors := miniStreamSectors + FATSectorSize + directorySectors + miniFATSectors
-	FATSectors := (sectors + 0x7F) >> 7
-	DIFATSectors := 0
-	if FATSectors > 109 {
-		DIFATSectors = int(math.Ceil((float64(FATSectors) - 109) / 0x7F))
-	}
-	for ((sectors + FATSectors + DIFATSectors + 0x7F) >> 7) > FATSectors {
-		FATSectors++
-		if FATSectors <= 109 {
-			DIFATSectors = 0
-		} else {
-			DIFATSectors = int(math.Ceil((float64(FATSectors) - 109) / 0x7F))
-		}
-	}
-	location := []int{1, DIFATSectors, FATSectors, miniFATSectors, directorySectors, FATSectorSize, miniStreamSectorSize, 0}
-	c.sectors[0].size = miniStreamSectorSize << 6
-	c.sectors[0].start = location[0] + location[1] + location[2] + location[3] + location[4] + location[5]
-	location[7] = c.sectors[0].start + ((location[6] + 7) >> 3)
-	return location
-}
-
-// writeMSAT provides a function to write compound file master sector allocation
-// table.
-func (c *cfb) writeMSAT(location []int) {
-	var i, offset int
-	for i = 0; i < 109; i++ {
-		if i < location[2] {
-			c.writeUint32(location[1] + i)
-		} else {
-			c.writeUint32(-1)
-		}
-	}
-	if location[1] != 0 {
-		for offset = 0; offset < location[1]; offset++ {
-			for ; i < 236+offset*127; i++ {
-				if i < location[2] {
-					c.writeUint32(location[1] + i)
-				} else {
-					c.writeUint32(-1)
-				}
-			}
-			if offset == location[1]-1 {
-				c.writeUint32(endOfChain)
-			} else {
-				c.writeUint32(offset + 1)
-			}
-		}
-	}
-}
-
-// writeDirectoryEntry provides a function to write compound file directory
-// entries. The directory entry array is an array of directory entries that
-// are grouped into a directory sector. Each storage object or stream object
-// within a compound file is represented by a single directory entry. The
-// space for the directory sectors that are holding the array is allocated
-// from the FAT.
-func (c *cfb) writeDirectoryEntry(location []int) {
-	var sector sector
-	var j, sectorSize int
-	for i := 0; i < location[4]<<2; i++ {
-		var path string
-		if i < len(c.paths) {
-			path = c.paths[i]
-		}
-		if i >= len(c.paths) || len(path) == 0 {
-			for j = 0; j < 17; j++ {
-				c.writeUint32(0)
-			}
-			for j = 0; j < 3; j++ {
-				c.writeUint32(-1)
-			}
-			for j = 0; j < 12; j++ {
-				c.writeUint32(0)
-			}
-			continue
-		}
-		sector = c.sectors[i]
-		if i == 0 {
-			if sector.size > 0 {
-				sector.start = sector.start - 1
-			} else {
-				sector.start = endOfChain
-			}
-		}
-		name := sector.name
-		sectorSize = 2 * (len(name) + 1)
-		c.writeStrings(name)
-		c.position += 64 - 2*(len(name))
-		c.writeUint16(sectorSize)
-		c.writeBytes([]byte(string(rune(sector.typeID))))
-		c.writeBytes([]byte(string(rune(sector.color))))
-		c.writeUint32(sector.L)
-		c.writeUint32(sector.R)
-		c.writeUint32(sector.C)
-		if len(sector.clsID) == 0 {
-			for j = 0; j < 4; j++ {
-				c.writeUint32(0)
-			}
-		} else {
-			c.writeBytes(sector.clsID)
-		}
-		c.writeUint32(sector.state)
-		c.writeUint32(0)
-		c.writeUint32(0)
-		c.writeUint32(0)
-		c.writeUint32(0)
-		c.writeUint32(sector.start)
-		c.writeUint32(sector.size)
-		c.writeUint32(0)
-	}
-}
-
-// writeSectorChains provides a function to write compound file sector chains.
-func (c *cfb) writeSectorChains(location []int) sector {
-	var i, j, offset, sectorSize int
-	writeSectorChain := func(head, offset int) int {
-		for offset += head; i < offset-1; i++ {
-			c.writeUint32(i + 1)
-		}
-		if head != 0 {
-			i++
-			c.writeUint32(endOfChain)
-		}
-		return offset
-	}
-	for offset += location[1]; i < offset; i++ {
-		c.writeUint32(difSect)
-	}
-	for offset += location[2]; i < offset; i++ {
-		c.writeUint32(fatSect)
-	}
-	offset = writeSectorChain(location[3], offset)
-	offset = writeSectorChain(location[4], offset)
-	sector := c.sectors[0]
-	for ; j < len(c.sectors); j++ {
-		if sector = c.sectors[j]; len(sector.content) == 0 {
-			continue
-		}
-		if sectorSize = len(sector.content); sectorSize < 0x1000 {
-			continue
-		}
-		c.sectors[j].start = offset
-		offset = writeSectorChain((sectorSize+0x01FF)>>9, offset)
-	}
-	writeSectorChain((location[6]+7)>>3, offset)
-	for c.position&0x1FF != 0 {
-		c.writeUint32(endOfChain)
-	}
-	i, offset = 0, 0
-	for j = 0; j < len(c.sectors); j++ {
-		if sector = c.sectors[j]; len(sector.content) == 0 {
-			continue
-		}
-		if sectorSize = len(sector.content); sectorSize == 0 || sectorSize >= 0x1000 {
-			continue
-		}
-		sector.start = offset
-		offset = writeSectorChain((sectorSize+0x3F)>>6, offset)
-	}
-	for c.position&0x1FF != 0 {
-		c.writeUint32(endOfChain)
-	}
-	return sector
-}
-
-// write provides a function to create compound file package stream.
-func (c *cfb) write() []byte {
-	c.prepare()
-	location := c.locate()
-	c.stream = make([]byte, location[7]<<9)
-	var i, j int
-	for i = 0; i < 8; i++ {
-		c.writeBytes([]byte{oleIdentifier[i]})
-	}
-	c.writeBytes(make([]byte, 16))
-	c.writeUint16(0x003E)
-	c.writeUint16(0x0003)
-	c.writeUint16(0xFFFE)
-	c.writeUint16(0x0009)
-	c.writeUint16(0x0006)
-	c.writeBytes(make([]byte, 10))
-	c.writeUint32(location[2])
-	c.writeUint32(location[0] + location[1] + location[2] + location[3] - 1)
-	c.writeUint32(0)
-	c.writeUint32(1 << 12)
-	if location[3] != 0 {
-		c.writeUint32(location[0] + location[1] + location[2] - 1)
-	} else {
-		c.writeUint32(endOfChain)
-	}
-	c.writeUint32(location[3])
-	if location[1] != 0 {
-		c.writeUint32(location[0] - 1)
-	} else {
-		c.writeUint32(endOfChain)
-	}
-	c.writeUint32(location[1])
-	c.writeMSAT(location)
-	sector := c.writeSectorChains(location)
-	c.writeDirectoryEntry(location)
-	for i = 1; i < len(c.sectors); i++ {
-		sector = c.sectors[i]
-		if sector.size >= 0x1000 {
-			c.position = (sector.start + 1) << 9
-			for j = 0; j < sector.size; j++ {
-				c.writeBytes([]byte{sector.content[j]})
-			}
-			for ; j&0x1FF != 0; j++ {
-				c.writeBytes([]byte{0})
-			}
-		}
-	}
-	for i = 1; i < len(c.sectors); i++ {
-		sector = c.sectors[i]
-		if sector.size > 0 && sector.size < 0x1000 {
-			for j = 0; j < sector.size; j++ {
-				c.writeBytes([]byte{sector.content[j]})
-			}
-			for ; j&0x3F != 0; j++ {
-				c.writeBytes([]byte{0})
-			}
-		}
-	}
-	for c.position < len(c.stream) {
-		c.writeBytes([]byte{0})
-	}
-	return c.stream
 }

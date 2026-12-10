@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/b0r1ssh/cfb"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -1152,7 +1153,7 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, err)
 	f.Pkg.Store("xl/embeddings/oleObject1.bin", []byte{})
 	_, err = f.GetEmbeddedObjects("Sheet1")
-	assert.EqualError(t, err, "mscfb: EOF; 0")
+	assert.ErrorIs(t, err, cfb.ErrNotCompoundFile)
 
 	// Test get embedded objects without OLE object
 	f.Pkg.Delete("xl/embeddings/oleObject1.bin")
