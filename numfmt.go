@@ -5627,10 +5627,11 @@ func (nf *numberFormat) trimZeroIntPart(text string) string {
 // dateTimeHandler handling data and time number format expression for a
 // positive numeric.
 func (nf *numberFormat) dateTimeHandler() string {
-	nf.t, nf.hours, nf.seconds = timeFromExcelTime(nf.number, nf.date1904), false, false
-	if !nf.useMillisecond {
-		nf.t = nf.t.Add(time.Duration(math.Round(float64(nf.t.Nanosecond())/1e9)) * time.Second)
-	}
+	nf.hours, nf.seconds = false, false
+	days := math.Floor(nf.number)
+	clock := time.Duration(nanosInADay * (nf.number - days)).Round(nf.secondsPrecision())
+	nf.t = timeFromExcelTime(days, nf.date1904).Add(clock)
+	nf.number = days + float64(clock)/nanosInADay
 	for i, token := range nf.section[nf.sectionIdx].Items {
 		if token.TType == nfp.TokenTypeCurrencyLanguage {
 			if changeNumFmtCode, err := nf.currencyLanguageHandler(token); err != nil || changeNumFmtCode {
@@ -5663,6 +5664,18 @@ func (nf *numberFormat) dateTimeHandler() string {
 		}
 	}
 	return nf.printSwitchArgument(nf.result)
+}
+
+// secondsPrecision returns the smallest unit of time which the number format
+// expression displays.
+func (nf *numberFormat) secondsPrecision() time.Duration {
+	precision := time.Second
+	for _, token := range nf.section[nf.sectionIdx].Items {
+		if token.TType == nfp.TokenTypeZeroPlaceHolder {
+			precision = time.Second / time.Duration(math.Pow10(min(len(token.TValue), 3)))
+		}
+	}
+	return precision
 }
 
 // alignmentHandler will be handling alignment token for each number format
@@ -7839,8 +7852,7 @@ func (nf *numberFormat) hoursNext(i int) int {
 	for idx := i + 1; idx < len(tokens); idx++ {
 		if tokens[idx].TType == nfp.TokenTypeDateTimes {
 			if strings.Contains(strings.ToUpper(tokens[idx].TValue), "H") {
-				t := timeFromExcelTime(nf.number, false)
-				return t.Hour()
+				return nf.t.Hour()
 			}
 		}
 	}
