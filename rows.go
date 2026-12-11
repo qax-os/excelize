@@ -520,7 +520,6 @@ func (f *File) sharedStringsReader() (*xlsxSST, error) {
 	var err error
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	relPath := f.getWorkbookRelsPath()
 	if f.SharedStrings == nil {
 		var sharedStrings xlsxSST
 		ss := f.readXML(defaultXMLPathSharedStrings)
@@ -543,6 +542,7 @@ func (f *File) sharedStringsReader() (*xlsxSST, error) {
 		if err = f.addContentTypePart(0, "sharedStrings"); err != nil {
 			return f.SharedStrings, err
 		}
+		relPath := f.getWorkbookRelsPath()
 		rels, err := f.relsReader(relPath)
 		if err != nil {
 			return f.SharedStrings, err
