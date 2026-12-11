@@ -4402,3 +4402,30 @@ func BenchmarkNumFmtPlaceHolder(b *testing.B) {
 		}
 	}
 }
+
+func TestNumFmt1904DateSystem(t *testing.T) {
+	f := NewFile()
+	date1904 := true
+	assert.NoError(t, f.SetWorkbookProps(&WorkbookPropsOptions{Date1904: &date1904}))
+	for _, c := range []struct {
+		value  float64
+		numFmt string
+		expect string
+	}{
+		{1, "yyyy-mm-dd", "1904-01-02"},
+		{59, "yyyy-mm-dd", "1904-02-29"},
+		{61, "yyyy-mm-dd", "1904-03-02"},
+		{1.5, "[h]:mm:ss", "36:00:00"},
+		{1.5, "[m]", "2160"},
+		{1.5, "[s]", "129600"},
+	} {
+		numFmt := c.numFmt
+		style, err := f.NewStyle(&Style{CustomNumFmt: &numFmt})
+		assert.NoError(t, err)
+		assert.NoError(t, f.SetCellValue("Sheet1", "A1", c.value))
+		assert.NoError(t, f.SetCellStyle("Sheet1", "A1", "A1", style))
+		v, err := f.GetCellValue("Sheet1", "A1")
+		assert.NoError(t, err)
+		assert.Equal(t, c.expect, v, "%v %s", c.value, c.numFmt)
+	}
+}

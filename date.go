@@ -136,8 +136,8 @@ func timeFromExcelTime(excelTime float64, date1904 bool) time.Time {
 	var date time.Time
 	wholeDaysPart := int(excelTime)
 	// Excel uses Julian dates prior to March 1st 1900, and Gregorian
-	// thereafter.
-	if wholeDaysPart <= 61 {
+	// thereafter. The 1904 date system has no such 1900 calendar quirk.
+	if !date1904 && wholeDaysPart <= 61 {
 		const OFFSET1900 = 15018.0
 		const OFFSET1904 = 16480.0
 		const MJD0 float64 = 2400000.5
