@@ -4854,6 +4854,23 @@ func gcd(x, y float64) float64 {
 	return x
 }
 
+func flattenRangeArgs(argsList *list.List) []formulaArg {
+	var args []formulaArg
+	for arg := argsList.Front(); arg != nil; arg = arg.Next() {
+		token := arg.Value.(formulaArg)
+		if token.Type == ArgMatrix || token.Type == ArgList {
+			for _, cell := range token.ToList() {
+				if cell.Type != ArgUnknown && cell.Type != ArgEmpty {
+					args = append(args, cell)
+				}
+			}
+			continue
+		}
+		args = append(args, token)
+	}
+	return args
+}
+
 // GCD function returns the greatest common divisor of two or more supplied
 // integers. The syntax of the function is:
 //
@@ -4866,8 +4883,7 @@ func (fn *formulaFuncs) GCD(argsList *list.List) formulaArg {
 		val  float64
 		nums []float64
 	)
-	for arg := argsList.Front(); arg != nil; arg = arg.Next() {
-		token := arg.Value.(formulaArg)
+	for _, token := range flattenRangeArgs(argsList) {
 		switch token.Type {
 		case ArgString:
 			num := token.ToNumber()
@@ -4981,8 +4997,7 @@ func (fn *formulaFuncs) LCM(argsList *list.List) formulaArg {
 		nums []float64
 		err  error
 	)
-	for arg := argsList.Front(); arg != nil; arg = arg.Next() {
-		token := arg.Value.(formulaArg)
+	for _, token := range flattenRangeArgs(argsList) {
 		switch token.Type {
 		case ArgString:
 			if token.String == "" {
@@ -5345,8 +5360,7 @@ func (fn *formulaFuncs) MROUND(argsList *list.List) formulaArg {
 func (fn *formulaFuncs) MULTINOMIAL(argsList *list.List) formulaArg {
 	val, num, denom := 0.0, 0.0, 1.0
 	var err error
-	for arg := argsList.Front(); arg != nil; arg = arg.Next() {
-		token := arg.Value.(formulaArg)
+	for _, token := range flattenRangeArgs(argsList) {
 		switch token.Type {
 		case ArgString:
 			if token.String == "" {
@@ -6574,7 +6588,17 @@ func (fn *formulaFuncs) AVEDEV(argsList *list.List) formulaArg {
 	}
 	result, count := 0.0, 0.0
 	for arg := argsList.Front(); arg != nil; arg = arg.Next() {
-		num := arg.Value.(formulaArg).ToNumber()
+		token := arg.Value.(formulaArg)
+		if token.Type == ArgMatrix || token.Type == ArgList {
+			for _, cell := range token.ToList() {
+				if cell.Type == ArgNumber && !cell.Boolean {
+					result += math.Abs(cell.Number - average.Number)
+					count++
+				}
+			}
+			continue
+		}
+		num := token.ToNumber()
 		if num.Type != ArgNumber {
 			return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 		}
