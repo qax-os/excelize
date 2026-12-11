@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/richardlehane/mscfb"
+	"github.com/b0r1ssh/cfb"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -63,9 +63,9 @@ func TestEncrypt(t *testing.T) {
 	assert.NoError(t, f.Save(Options{Password: ""}))
 	assert.NoError(t, f.Close())
 
-	doc, err := mscfb.New(bytes.NewReader(raw))
+	doc, err := cfb.Open(bytes.NewReader(raw), int64(len(raw)))
 	assert.NoError(t, err)
-	encryptionInfoBuf, encryptedPackageBuf, err := extractPart(doc, int64(len(raw)))
+	encryptionInfoBuf, encryptedPackageBuf, err := extractPart(doc.Root, int64(len(raw)))
 	assert.NoError(t, err)
 	binary.LittleEndian.PutUint64(encryptionInfoBuf[20:32], uint64(0))
 	_, err = standardDecrypt(encryptionInfoBuf, encryptedPackageBuf, &Options{Password: "password"})
@@ -83,24 +83,33 @@ func TestEncrypt(t *testing.T) {
 	_, err = createIV([]byte{0}, Encryption{KeyData: KeyData{SaltValue: "=="}})
 	assert.EqualError(t, err, "illegal base64 data at input byte 0")
 	// Test error handling for EncryptionInfo parse failure
-	compoundFile := &cfb{
-		paths:   []string{"Root Entry/"},
-		sectors: []sector{{name: "Root Entry", typeID: 5}},
-	}
-	compoundFile.put("EncryptionInfo", []byte{})
-	_, err = OpenReader(bytes.NewReader(compoundFile.write()))
+	compoundFile, err := writeCompoundFile(cfb.CLSID{}, cfbStream{"EncryptionInfo", []byte{}})
+	assert.NoError(t, err)
+	_, err = OpenReader(bytes.NewReader(compoundFile))
 	assert.Equal(t, ErrWorkbookFileFormat, err)
 	// Test error handling for EncryptedPackage parse failure
-	compoundFile = &cfb{
-		paths:   []string{"Root Entry/"},
-		sectors: []sector{{name: "Root Entry", typeID: 5}},
-	}
 	encryptionInfo := make([]byte, 100)
 	binary.LittleEndian.PutUint16(encryptionInfo[:2], 4)
 	binary.LittleEndian.PutUint16(encryptionInfo[2:4], 4)
-	compoundFile.put("EncryptionInfo", encryptionInfo)
-	compoundFile.put("EncryptedPackage", []byte{})
-	_, err = OpenReader(bytes.NewReader(compoundFile.write()))
+	compoundFile, err = writeCompoundFile(cfb.CLSID{},
+		cfbStream{"EncryptionInfo", encryptionInfo},
+		cfbStream{"EncryptedPackage", []byte{}})
+	assert.NoError(t, err)
+	_, err = OpenReader(bytes.NewReader(compoundFile))
+	assert.Equal(t, ErrWorkbookFileFormat, err)
+	// Test error handling for EncryptedPackage larger than the file
+	compoundFile, err = writeCompoundFile(cfb.CLSID{},
+		cfbStream{"EncryptionInfo", encryptionInfo},
+		cfbStream{"EncryptedPackage", make([]byte, 4096)})
+	assert.NoError(t, err)
+	var entryName []byte
+	for _, r := range "EncryptedPackage" {
+		entryName = append(entryName, byte(r), 0)
+	}
+	entry := bytes.Index(compoundFile, entryName)
+	assert.Positive(t, entry)
+	binary.LittleEndian.PutUint32(compoundFile[entry+120:], uint32(len(compoundFile)+1))
+	_, err = Decrypt(compoundFile, &Options{Password: "password"})
 	assert.Equal(t, ErrWorkbookFileFormat, err)
 	// Test createIV when iv length is less than block size
 	_, err = createIV(0, Encryption{
@@ -147,58 +156,9 @@ func TestEncrypt(t *testing.T) {
 	assert.Error(t, err)
 	_, err = decryptPackage(make([]byte, 32), input[:packageOffset-1], Encryption{})
 	assert.Equal(t, ErrWorkbookFileFormat, err)
-	// Test put with path that is a prefix of name
-	compoundFile = &cfb{
-		paths:   []string{"Root Entry/"},
-		sectors: []sector{{name: "Root Entry", typeID: 5}},
-	}
-	compoundFile.put("Root Entry/Test", []byte(""))
-	compoundFile = &cfb{
-		paths:   []string{"Root"},
-		sectors: []sector{{name: "Root", typeID: 5}},
-	}
-	compoundFile.put("Test", []byte(""))
-	// Test compare function with different scenarios
-	compoundFile = &cfb{}
-	assert.Equal(t, -1, compoundFile.compare("Root/A", "Root/B"))
-	assert.Equal(t, 1, compoundFile.compare("Root/B", "Root/A"))
-	assert.Equal(t, -1, compoundFile.compare("Root", "Root/Child"))
-	// Test prepare with typeID == 0 sector
-	compoundFile = &cfb{
-		paths: []string{"Root Entry/", "Skip/", "Valid/"},
-		sectors: []sector{
-			{name: "Root Entry", typeID: 5},
-			{name: "Skip", typeID: 0},
-			{name: "Valid", typeID: 2},
-		},
-	}
-	compoundFile.prepare()
-	// Test locate with FATSectors incrementing but staying <= 109
-	compoundFile = &cfb{
-		paths:   []string{"Root Entry/"},
-		sectors: []sector{{name: "Root Entry", typeID: 5, content: []byte{}}},
-	}
-	numFiles := 1533
-	for i := range numFiles {
-		name := strings.Repeat("F", i%50+1)
-		compoundFile.paths = append(compoundFile.paths, name+"/")
-		compoundFile.sectors = append(compoundFile.sectors, sector{
-			name:    name,
-			typeID:  2,
-			content: make([]byte, 4096),
-		})
-	}
-	compoundFile.locate()
-	// Test writeDirectoryEntry with empty clsID
-	compoundFile = &cfb{
-		paths: []string{"Root Entry/", "File1/"},
-		sectors: []sector{
-			{name: "Root Entry", typeID: 5, content: []byte{}, clsID: headerCLSID},
-			{name: "File1", typeID: 2, content: []byte("test"), clsID: []byte{}},
-		},
-	}
-	compoundFile.stream = make([]byte, 10000)
-	compoundFile.writeDirectoryEntry([]int{1, 0, 1, 0, 1, 0, 0, 0})
+	// Test write compound file with an invalid stream name
+	_, err = writeCompoundFile(cfb.CLSID{}, cfbStream{"Invalid/Name", nil})
+	assert.EqualError(t, err, `cfb: name "Invalid/Name" contains a reserved character`)
 	// Test agile decrypt with invalid initialization vector
 	encryption := `<encryption><keyData hashAlgorithm="%s"/><keyEncryptors><keyEncryptor><encryptedKey xmlns="http://schemas.microsoft.com/office/2006/keyEncryptor/password" keyBits="128"/></keyEncryptor></keyEncryptors></encryption>`
 	packageBuf, err := agileDecrypt(append(make([]byte, 8), fmt.Appendf(nil, encryption, "SHA1")...), nil, &Options{Password: "passwd"})
@@ -230,13 +190,13 @@ func TestEncrypt(t *testing.T) {
 	_, err = createIV(0, Encryption{KeyData: KeyData{HashAlgorithm: "", BlockSize: 16}})
 	assert.Equal(t, ErrUnsupportedHashAlgorithm, err)
 
-	t.Run("with_negative_stream_size", func(t *testing.T) {
+	t.Run("with_oversized_stream", func(t *testing.T) {
 		for _, name := range []string{"EncryptionInfo", "EncryptedPackage"} {
-			for _, size := range []int64{-1, MaxCFBStreamSizeV3 + 1} {
-				doc := &mscfb.Reader{File: []*mscfb.File{{}, {Name: name, Size: size}}}
-				_, _, err := extractPart(doc, MaxCFBStreamSizeV3)
-				assert.Equal(t, ErrWorkbookFileFormat, err, "name=%s, size=%d", name, size)
-			}
+			root := &cfb.Entry{Kind: cfb.KindRoot, Children: []*cfb.Entry{
+				{Name: name, Kind: cfb.KindStream, Size: MaxCFBStreamSizeV3 + 1},
+			}}
+			_, _, err := extractPart(root, MaxCFBStreamSizeV3)
+			assert.Equal(t, ErrWorkbookFileFormat, err, "name=%s", name)
 		}
 	})
 }
@@ -288,9 +248,9 @@ func TestGenISOPasswdHash(t *testing.T) {
 func TestMaxSpinCount(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("test", "encryptSHA1.xlsx"))
 	assert.NoError(t, err)
-	doc, err := mscfb.New(bytes.NewReader(raw))
+	doc, err := cfb.Open(bytes.NewReader(raw), int64(len(raw)))
 	assert.NoError(t, err)
-	encryptionInfoBuf, _, err := extractPart(doc, int64(len(raw)))
+	encryptionInfoBuf, _, err := extractPart(doc.Root, int64(len(raw)))
 	assert.NoError(t, err)
 	// Test decrypt spreadsheet with a spin count exceeds the maximum limit
 	tampered := bytes.Replace(encryptionInfoBuf,

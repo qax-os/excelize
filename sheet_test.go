@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/b0r1ssh/cfb"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -1007,7 +1008,8 @@ func TestAddIgnoredErrors(t *testing.T) {
 
 func TestGetOLEObject(t *testing.T) {
 	f := NewFile()
-	f.addOLEObject(&EmbeddedObject{})
+	_, err := f.addOLEObject(&EmbeddedObject{})
+	assert.NoError(t, err)
 	value, ok := f.Pkg.Load("xl/embeddings/oleObject1.bin")
 	assert.True(t, ok)
 	content := value.([]byte)
@@ -1016,19 +1018,16 @@ func TestGetOLEObject(t *testing.T) {
 	assert.NotEqual(t, -1, idx)
 	// Test get OLE object with a stream size larger than the content
 	binary.LittleEndian.PutUint32(content[idx+120:], uint32(len(content)+1))
-	_, err := getOLEObject(content)
+	_, err = getOLEObject(content)
 	assert.Equal(t, ErrWorkbookFileFormat, err)
-	// Test get OLE object with a truncated stream causing io.ReadFull error
+	// Test get OLE object with a stream larger than its sector chain
 	binary.LittleEndian.PutUint32(content[idx+120:], uint32(len(content)))
 	_, err = getOLEObject(content)
 	assert.Error(t, err)
 	// Test get OLE object without Ole10Native stream
-	compoundFile := &cfb{
-		paths:   []string{"Root Entry/"},
-		sectors: []sector{{name: "Root Entry", typeID: 5}},
-	}
-	compoundFile.put("OtherStream", []byte("data"))
-	obj, err := getOLEObject(compoundFile.write())
+	content, err = writeCompoundFile(cfb.CLSID{}, cfbStream{"OtherStream", []byte("data")})
+	assert.NoError(t, err)
+	obj, err := getOLEObject(content)
 	assert.NoError(t, err)
 	assert.Empty(t, obj)
 	// Test get OLE object with invalid Ole10Native payloads
@@ -1038,21 +1037,18 @@ func TestGetOLEObject(t *testing.T) {
 		[]byte("123456a\x00bc"),
 		[]byte("123456a\x00b\x0012345678c"),
 	} {
-		compoundFile := &cfb{
-			paths:   []string{"Root Entry/"},
-			sectors: []sector{{name: "Root Entry", typeID: 5}},
-		}
-		compoundFile.put("\x01Ole10Native", payload)
-		obj, err = getOLEObject(compoundFile.write())
+		content, err = writeCompoundFile(cfb.CLSID{}, cfbStream{"\x01Ole10Native", payload})
+		assert.NoError(t, err)
+		obj, err = getOLEObject(content)
 		assert.NoError(t, err)
 		assert.Empty(t, obj.File)
 	}
 	// Test only the first Ole10Native stream is parsed
-	compoundFile = &cfb{paths: []string{"Root Entry/"}, sectors: []sector{{name: "Root Entry", typeID: 5}}}
 	payload := []byte("123456a\x00b\x0012345678c\x00\x00\x00\x00\x00")
-	compoundFile.put("1Ole10Native", payload)
-	compoundFile.put("2Ole10Native", payload)
-	content = compoundFile.write()
+	content, err = writeCompoundFile(cfb.CLSID{},
+		cfbStream{"1Ole10Native", payload},
+		cfbStream{"2Ole10Native", payload})
+	assert.NoError(t, err)
 	idx = bytes.Index(content, []byte("2\x00O\x00l\x00e\x001\x000\x00N\x00a\x00t\x00i\x00v\x00e\x00"))
 	assert.NotEqual(t, -1, idx)
 	binary.LittleEndian.PutUint32(content[idx+120:], uint32(len(content)+1))
@@ -1221,7 +1217,7 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, err)
 	f.Pkg.Store("xl/embeddings/oleObject1.bin", []byte{})
 	_, err = f.GetEmbeddedObjects("Sheet1")
-	assert.EqualError(t, err, "mscfb: EOF; 0")
+	assert.ErrorIs(t, err, cfb.ErrNotCompoundFile)
 
 	// Test get embedded objects without OLE object
 	f.Pkg.Delete("xl/embeddings/oleObject1.bin")

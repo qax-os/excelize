@@ -17,6 +17,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -27,7 +28,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/richardlehane/mscfb"
+	"github.com/b0r1ssh/cfb"
 	"github.com/tiendc/go-deepcopy"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -2345,82 +2346,85 @@ func (f *File) countOLEObjects() int {
 // binary file content.
 func getOLEObject(content []byte) (EmbeddedObject, error) {
 	var object EmbeddedObject
-	doc, err := mscfb.New(bytes.NewReader(content))
+	doc, err := cfb.Open(bytes.NewReader(content), int64(len(content)))
 	if err != nil {
 		return object, err
 	}
-	for entry, err := doc.Next(); err == nil; entry, err = doc.Next() {
-		if !strings.HasSuffix(entry.Name, "Ole10Native") {
-			continue
+	var stream *cfb.Entry
+	// Walk only fails with the fs.SkipAll that stops it at the first match.
+	_ = doc.Root.Walk(func(_ string, entry *cfb.Entry) error {
+		if entry.Kind == cfb.KindStream && strings.HasSuffix(entry.Name, "Ole10Native") {
+			stream = entry
+			return fs.SkipAll
 		}
-		if entry.Size < 0 || int64(len(content)) < entry.Size {
-			return object, ErrWorkbookFileFormat
-		}
-		buf := make([]byte, entry.Size)
-		if _, err := io.ReadFull(doc, buf); err != nil {
-			return object, err
-		}
-		if len(buf) < 10 {
-			break
-		}
-		label, rest, ok := bytes.Cut(buf[6:], []byte{0})
-		if !ok {
-			break
-		}
-		decoder := charmap.ISO8859_1.NewDecoder()
-		if filename, err := decoder.Bytes(label); err == nil {
-			object.Name = string(filename)
-		}
-		_, rest, ok = bytes.Cut(rest, []byte{0})
-		if !ok || len(rest) < 8 {
-			break
-		}
-		_, rest, ok = bytes.Cut(rest[8:], []byte{0})
-		if !ok || len(rest) < 4 {
-			break
-		}
-		fileSize := binary.LittleEndian.Uint32(rest)
-		if uint64(fileSize) <= uint64(len(rest)-4) {
-			object.File = rest[4 : 4+int(fileSize)]
-		}
-		break
+		return nil
+	})
+	if stream == nil {
+		return object, nil
 	}
-	return object, err
+	if stream.Size > uint64(len(content)) {
+		return object, ErrWorkbookFileFormat
+	}
+	buf, err := stream.Bytes()
+	if err != nil || len(buf) < 10 {
+		return object, err
+	}
+	label, rest, ok := bytes.Cut(buf[6:], []byte{0})
+	if !ok {
+		return object, nil
+	}
+	decoder := charmap.ISO8859_1.NewDecoder()
+	if filename, err := decoder.Bytes(label); err == nil {
+		object.Name = string(filename)
+	}
+	_, rest, ok = bytes.Cut(rest, []byte{0})
+	if !ok || len(rest) < 8 {
+		return object, nil
+	}
+	_, rest, ok = bytes.Cut(rest[8:], []byte{0})
+	if !ok || len(rest) < 4 {
+		return object, nil
+	}
+	fileSize := binary.LittleEndian.Uint32(rest)
+	if uint64(fileSize) <= uint64(len(rest)-4) {
+		object.File = rest[4 : 4+int(fileSize)]
+	}
+	return object, nil
 }
 
 // addOLEObject embedded an file as an OLE object and returns the index of
 // the embedded object binary file.
-func (f *File) addOLEObject(opts *EmbeddedObject) int {
-	compoundFile := &cfb{
-		paths: []string{"Root Entry/"},
-		sectors: []sector{{name: "Root Entry", typeID: 5, clsID: []byte{
-			0x0C, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
-			0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
-		}}},
-	}
-	var tmp, stream cfb
-	tmp.writeUint16(2)
+func (f *File) addOLEObject(opts *EmbeddedObject) (int, error) {
 	encoder := charmap.ISO8859_1.NewEncoder()
 	label, _ := encoder.Bytes([]byte(opts.Name))
-	tmp.writeBytes(label)
-	tmp.writeBytes([]byte{0x00})
 	fileType, _ := encoder.Bytes([]byte(http.DetectContentType(opts.File)))
-	tmp.writeBytes(fileType)
-	tmp.writeBytes([]byte{0x00})
-	tmp.writeUint16(0)
-	tmp.writeUint16(3)
-	tmp.writeUint32(len(opts.Name) + 1)
-	tmp.writeBytes(label)
-	tmp.writeBytes([]byte{0x00})
-	tmp.writeUint32(len(opts.File))
-	tmp.writeBytes(opts.File)
-	tmp.writeUint16(0)
-	stream.writeUint32(len(tmp.stream))
-	stream.writeBytes(tmp.stream)
-	compoundFile.put("\x01Ole10Native", stream.stream)
+	// The Ole10Native stream starts with the size of the data that follows.
+	stream := make([]byte, 4, 4+2+2*(len(label)+1)+len(fileType)+1+2+2+4+4+len(opts.File)+2)
+	stream = binary.LittleEndian.AppendUint16(stream, 2)
+	stream = append(append(stream, label...), 0x00)
+	stream = append(append(stream, fileType...), 0x00)
+	stream = binary.LittleEndian.AppendUint16(stream, 0)
+	stream = binary.LittleEndian.AppendUint16(stream, 3)
+	stream = binary.LittleEndian.AppendUint32(stream, uint32(len(opts.Name)+1))
+	stream = append(append(stream, label...), 0x00)
+	stream = binary.LittleEndian.AppendUint32(stream, uint32(len(opts.File)))
+	stream = append(stream, opts.File...)
+	stream = binary.LittleEndian.AppendUint16(stream, 0)
+	binary.LittleEndian.PutUint32(stream, uint32(len(stream)-4))
+	compoundFile, err := writeCompoundFile(oleObjectCLSID, cfbStream{"\x01Ole10Native", stream})
+	if err != nil {
+		return 0, err
+	}
 	cnt := f.countOLEObjects() + 1
-	f.Pkg.Store(fmt.Sprintf("xl/embeddings/oleObject%d.bin", cnt), compoundFile.write())
-	return cnt
+	f.Pkg.Store(fmt.Sprintf("xl/embeddings/oleObject%d.bin", cnt), compoundFile)
+	return cnt, nil
+}
+
+// oleObjectCLSID is the class identifier of the OLE 1.0 Package object,
+// {0003000C-0000-0000-C000-000000000046}.
+var oleObjectCLSID = cfb.CLSID{
+	0x0C, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
 }
 
 // AddEmbeddedObject provides a function to add an embedded object to a
@@ -2440,7 +2444,10 @@ func (f *File) AddEmbeddedObject(sheet string, opts *EmbeddedObject) error {
 	if err != nil {
 		return err
 	}
-	objectID := f.addOLEObject(opts)
+	objectID, err := f.addOLEObject(opts)
+	if err != nil {
+		return err
+	}
 	sheetRelationshipsOLEObject := fmt.Sprintf("../embeddings/oleObject%d.bin", objectID)
 	sheetXMLPath, _ := f.getSheetXMLPath(sheet)
 	sheetRels := "xl/worksheets/_rels/" + strings.TrimPrefix(sheetXMLPath, "xl/worksheets/") + ".rels"
