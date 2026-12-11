@@ -36,6 +36,7 @@ var excelTimeInputList = []dateTest{
 	{32, time.Date(1900, time.February, 1, 0, 0, 0, 0, time.UTC)},
 	{401769, time.Date(3000, time.January, 1, 0, 0, 0, 0, time.UTC)},
 	{41275, time.Date(2013, time.January, 1, 0, 0, 0, 0, time.UTC)},
+	{43528.2123, time.Date(2019, time.March, 4, 5, 5, 43, 0, time.UTC)},
 	{44450.3333333333, time.Date(2021, time.September, 11, 8, 0, 0, 0, time.UTC)},
 	{59, time.Date(1900, time.February, 28, 0, 0, 0, 0, time.UTC)},
 	{59.75, time.Date(1900, time.February, 28, 18, 0, 0, 0, time.UTC)},

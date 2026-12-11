@@ -7545,41 +7545,51 @@ func (nf *numberFormat) dateTimesHandler(i int, token nfp.Token) {
 		nf.dateAmPmHandler(i, token)
 		return
 	}
-	if strings.Contains(strings.ToUpper(token.TValue), "M") {
-		m := int(nf.t.Month())
-		if !nf.date1904 && nf.number < 2 {
-			m = 1
-		}
-		if !nf.date1904 && 60 <= nf.number && nf.number < 61 {
-			m = 2
-		}
-		l := len(token.TValue)
-		if l == 1 && nf.isMonthToken(i) {
-			nf.result += strconv.Itoa(int(m))
-			return
-		}
-		if l == 2 && nf.isMonthToken(i) {
-			nf.result += fmt.Sprintf("%02d", int(m))
-			return
-		}
-		if l == 3 {
-			nf.result += nf.localMonthsName(3)
-			return
-		}
-		if l == 4 || l > 5 {
-			nf.result += nf.localMonthsName(4)
-			return
-		}
-		if l == 5 {
-			nf.result += nf.localMonthsName(5)
-			return
-		}
+	if nf.monthsHandler(i, token) {
+		return
 	}
 	nf.yearsHandler(token)
 	nf.daysHandler(token)
 	nf.hoursHandler(i, token)
 	nf.minutesHandler(token)
 	nf.secondsHandler(token)
+}
+
+// monthsHandler will be handling months in the date and times types tokens for
+// a number format expression, and reports whether the token has been handled.
+func (nf *numberFormat) monthsHandler(i int, token nfp.Token) bool {
+	if !strings.Contains(strings.ToUpper(token.TValue), "M") {
+		return false
+	}
+	m := int(nf.t.Month())
+	if !nf.date1904 && nf.number < 2 {
+		m = 1
+	}
+	if !nf.date1904 && 60 <= nf.number && nf.number < 61 {
+		m = 2
+	}
+	l := len(token.TValue)
+	if l == 1 && nf.isMonthToken(i) {
+		nf.result += strconv.Itoa(int(m))
+		return true
+	}
+	if l == 2 && nf.isMonthToken(i) {
+		nf.result += fmt.Sprintf("%02d", int(m))
+		return true
+	}
+	if l == 3 {
+		nf.result += nf.localMonthsName(3)
+		return true
+	}
+	if l == 4 || l > 5 {
+		nf.result += nf.localMonthsName(4)
+		return true
+	}
+	if l == 5 {
+		nf.result += nf.localMonthsName(5)
+		return true
+	}
+	return false
 }
 
 // eraYear convert time to the Japanese era years.
@@ -7702,6 +7712,22 @@ func (nf *numberFormat) yearsHandler(token nfp.Token) {
 	}
 }
 
+// excelDay returns the day of the month to display, taking into account the
+// special dates in the Excel 1900 date system.
+func (nf *numberFormat) excelDay() int {
+	d := nf.t.Day()
+	if !nf.date1904 && nf.number < 1 {
+		d = 0
+	}
+	if !nf.date1904 && 1 <= nf.number && nf.number < 60 {
+		d = timeFromExcelTime(nf.number+1, nf.date1904).Day()
+	}
+	if !nf.date1904 && 60 <= nf.number && nf.number < 61 {
+		d = 29
+	}
+	return d
+}
+
 // daysHandler will be handling days in the date and times types tokens for a
 // number format expression.
 func (nf *numberFormat) daysHandler(token nfp.Token) {
@@ -7724,16 +7750,7 @@ func (nf *numberFormat) daysHandler(token nfp.Token) {
 		return
 	}
 	if strings.Contains(strings.ToUpper(token.TValue), "D") {
-		d := nf.t.Day()
-		if !nf.date1904 && nf.number < 1 {
-			d = 0
-		}
-		if !nf.date1904 && 1 <= nf.number && nf.number < 60 {
-			d = timeFromExcelTime(nf.number+1, nf.date1904).Day()
-		}
-		if !nf.date1904 && 60 <= nf.number && nf.number < 61 {
-			d = 29
-		}
+		d := nf.excelDay()
 		switch l {
 		case 1:
 			nf.result += strconv.Itoa(d)
