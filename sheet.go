@@ -17,6 +17,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -2259,15 +2260,20 @@ func (f *File) GetEmbeddedObjects(sheet string) ([]EmbeddedObject, error) {
 	}
 	drawingVMLTarget := f.getSheetRelationshipsTargetByID(sheet, ws.LegacyDrawing.RID)
 	drawingVML := "xl/drawings/" + path.Base(drawingVMLTarget)
+	sharedObjects := map[string]EmbeddedObject{}
 	for _, obj := range ws.OleObjects.OLEObject {
 		target := f.getSheetRelationshipsTargetByID(sheet, obj.RID)
-		content, ok := f.Pkg.Load("xl/embeddings/" + path.Base(target))
+		binPath := "xl/embeddings/" + path.Base(target)
+		object, ok := sharedObjects[binPath]
 		if !ok {
-			continue
-		}
-		object, err := getOLEObject(content.([]byte))
-		if err != nil {
-			return objects, err
+			content, ok := f.Pkg.Load(binPath)
+			if !ok {
+				continue
+			}
+			if object, err = getOLEObject(content.([]byte)); err != nil {
+				return objects, err
+			}
+			sharedObjects[binPath] = object
 		}
 		vmlOptions, err := f.getVMLShapeByID(drawingVML, obj.ShapeID)
 		if err != nil {
@@ -2303,7 +2309,7 @@ func (f *File) getVMLShapeByID(drawingVML string, shapeID int) (vmlOptions, erro
 	if vml == nil {
 		// Load exist VML shapes from xl/drawings/vmlDrawing%d.vml
 		d, err := f.decodeVMLDrawingReader(drawingVML)
-		if err != nil {
+		if err != nil || d == nil {
 			return vmlOptions, err
 		}
 		for _, sp := range d.Shape {
@@ -2312,6 +2318,7 @@ func (f *File) getVMLShapeByID(drawingVML string, shapeID int) (vmlOptions, erro
 			}
 			return extractVMLOptions(sp.Val)
 		}
+		return vmlOptions, nil
 	}
 	for _, sp := range vml.Shape {
 		if sp.ID != fmt.Sprintf("_x0000_s%d", shapeID) {
@@ -2343,45 +2350,46 @@ func getOLEObject(content []byte) (EmbeddedObject, error) {
 	if err != nil {
 		return object, err
 	}
-	err = doc.Root.Walk(func(_ string, entry *cfb.Entry) error {
+	var stream *cfb.Entry
+	// Walk only fails with the fs.SkipAll that stops it at the first match.
+	_ = doc.Root.Walk(func(_ string, entry *cfb.Entry) error {
 		if entry.Kind == cfb.KindStream && strings.HasSuffix(entry.Name, "Ole10Native") {
-			if buf, _ := entry.Bytes(); len(buf) >= 10 {
-				offset := 4 + 2
-				labelStart := offset
-				for offset < len(buf) && buf[offset] != 0 {
-					offset++
-				}
-				if offset < len(buf) {
-					decoder := charmap.ISO8859_1.NewDecoder()
-					if filename, err := decoder.Bytes(buf[labelStart:offset]); err == nil {
-						object.Name = string(filename)
-					}
-					offset++
-					for offset < len(buf) && buf[offset] != 0 {
-						offset++
-					}
-					offset++
-					offset += (2 + 2 + 4)
-					for offset < len(buf) && buf[offset] != 0 {
-						offset++
-					}
-					offset++
-					if offset+4 <= len(buf) {
-						fileSize := int(buf[offset]) |
-							int(buf[offset+1])<<8 |
-							int(buf[offset+2])<<16 |
-							int(buf[offset+3])<<24
-						offset += 4
-						if offset+fileSize <= len(buf) {
-							object.File = buf[offset : offset+fileSize]
-						}
-					}
-				}
-			}
+			stream = entry
+			return fs.SkipAll
 		}
 		return nil
 	})
-	return object, err
+	if stream == nil {
+		return object, nil
+	}
+	if stream.Size > uint64(len(content)) {
+		return object, ErrWorkbookFileFormat
+	}
+	buf, err := stream.Bytes()
+	if err != nil || len(buf) < 10 {
+		return object, err
+	}
+	label, rest, ok := bytes.Cut(buf[6:], []byte{0})
+	if !ok {
+		return object, nil
+	}
+	decoder := charmap.ISO8859_1.NewDecoder()
+	if filename, err := decoder.Bytes(label); err == nil {
+		object.Name = string(filename)
+	}
+	_, rest, ok = bytes.Cut(rest, []byte{0})
+	if !ok || len(rest) < 8 {
+		return object, nil
+	}
+	_, rest, ok = bytes.Cut(rest[8:], []byte{0})
+	if !ok || len(rest) < 4 {
+		return object, nil
+	}
+	fileSize := binary.LittleEndian.Uint32(rest)
+	if uint64(fileSize) <= uint64(len(rest)-4) {
+		object.File = rest[4 : 4+int(fileSize)]
+	}
+	return object, nil
 }
 
 // addOLEObject embedded an file as an OLE object and returns the index of
