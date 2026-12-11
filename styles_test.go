@@ -1,10 +1,12 @@
 package excelize
 
 import (
+	"encoding/xml"
 	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -977,4 +979,19 @@ func TestGetStyle(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Zero(t, style.Fill.Pattern)
 	})
+}
+
+func TestConditionalFormatCfvoGte(t *testing.T) {
+	f := NewFile()
+	f.Sheet.Delete("xl/worksheets/sheet1.xml")
+	f.Pkg.Store("xl/worksheets/sheet1.xml", fmt.Appendf(nil, `<worksheet xmlns="%s"><sheetData/><conditionalFormatting sqref="A1:A5"><cfRule type="iconSet" priority="1"><iconSet><cfvo type="percent" val="0"/><cfvo type="num" val="5" gte="0"/><cfvo type="num" val="7" gte="1"/></iconSet></cfRule></conditionalFormatting></worksheet>`, NameSpaceSpreadSheet.Value))
+	f.checked = sync.Map{}
+	ws, err := f.workSheetReader("Sheet1")
+	assert.NoError(t, err)
+	output, err := xml.Marshal(ws)
+	assert.NoError(t, err)
+	assert.Contains(t, string(output), `<cfvo gte="false" type="num" val="5"></cfvo>`)
+	assert.Contains(t, string(output), `<cfvo gte="true" type="num" val="7"></cfvo>`)
+	assert.Contains(t, string(output), `<cfvo type="percent" val="0"></cfvo>`)
+	assert.NoError(t, f.Close())
 }
