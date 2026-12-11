@@ -1005,35 +1005,60 @@ func TestAddIgnoredErrors(t *testing.T) {
 	assert.NoError(t, f.Close())
 }
 
-func TestGetOLEObjectStreamSize(t *testing.T) {
+func TestGetOLEObject(t *testing.T) {
 	f := NewFile()
-	img := filepath.Join("test", "images", "excel.png")
-	content, err := os.ReadFile(img)
-	assert.NoError(t, err)
-	assert.NoError(t, f.AddEmbeddedObject("Sheet1", &EmbeddedObject{
-		Cell:          "A1",
-		Name:          path.Base(img),
-		File:          content,
-		Icon:          content,
-		IconExtension: path.Ext(img),
-	}))
-	raw, ok := f.Pkg.Load("xl/embeddings/oleObject1.bin")
+	f.addOLEObject(&EmbeddedObject{})
+	value, ok := f.Pkg.Load("xl/embeddings/oleObject1.bin")
 	assert.True(t, ok)
-	oleObject := raw.([]byte)
+	content := value.([]byte)
 	// Locate the "\x01Ole10Native" directory entry by its UTF-16LE name
-	name := []byte{0x01, 0x00}
-	for _, c := range "Ole10Native" {
-		name = append(name, byte(c), 0x00)
-	}
-	idx := bytes.Index(oleObject, name)
+	idx := bytes.Index(content, []byte("\x01\x00O\x00l\x00e\x001\x000\x00N\x00a\x00t\x00i\x00v\x00e\x00"))
 	assert.NotEqual(t, -1, idx)
-	// Test get embedded objects with a stream size larger than the OLE object
-	tampered := append([]byte(nil), oleObject...)
-	binary.LittleEndian.PutUint32(tampered[idx+120:idx+124], uint32(len(oleObject)+1))
-	f.Pkg.Store("xl/embeddings/oleObject1.bin", tampered)
-	_, err = f.GetEmbeddedObjects("Sheet1")
+	// Test get OLE object with a stream size larger than the content
+	binary.LittleEndian.PutUint32(content[idx+120:], uint32(len(content)+1))
+	_, err := getOLEObject(content)
 	assert.Equal(t, ErrWorkbookFileFormat, err)
-	assert.NoError(t, f.Close())
+	// Test get OLE object with a truncated stream causing io.ReadFull error
+	binary.LittleEndian.PutUint32(content[idx+120:], uint32(len(content)))
+	_, err = getOLEObject(content)
+	assert.Error(t, err)
+	// Test get OLE object without Ole10Native stream
+	compoundFile := &cfb{
+		paths:   []string{"Root Entry/"},
+		sectors: []sector{{name: "Root Entry", typeID: 5}},
+	}
+	compoundFile.put("OtherStream", []byte("data"))
+	obj, err := getOLEObject(compoundFile.write())
+	assert.NoError(t, err)
+	assert.Empty(t, obj)
+	// Test get OLE object with invalid Ole10Native payloads
+	for _, payload := range [][]byte{
+		[]byte("short"),
+		[]byte("1234567890"),
+		[]byte("123456a\x00bc"),
+		[]byte("123456a\x00b\x0012345678c"),
+	} {
+		compoundFile := &cfb{
+			paths:   []string{"Root Entry/"},
+			sectors: []sector{{name: "Root Entry", typeID: 5}},
+		}
+		compoundFile.put("\x01Ole10Native", payload)
+		obj, err = getOLEObject(compoundFile.write())
+		assert.NoError(t, err)
+		assert.Empty(t, obj.File)
+	}
+	// Test only the first Ole10Native stream is parsed
+	compoundFile = &cfb{paths: []string{"Root Entry/"}, sectors: []sector{{name: "Root Entry", typeID: 5}}}
+	payload := []byte("123456a\x00b\x0012345678c\x00\x00\x00\x00\x00")
+	compoundFile.put("1Ole10Native", payload)
+	compoundFile.put("2Ole10Native", payload)
+	content = compoundFile.write()
+	idx = bytes.Index(content, []byte("2\x00O\x00l\x00e\x001\x000\x00N\x00a\x00t\x00i\x00v\x00e\x00"))
+	assert.NotEqual(t, -1, idx)
+	binary.LittleEndian.PutUint32(content[idx+120:], uint32(len(content)+1))
+	obj, err = getOLEObject(content)
+	assert.NoError(t, err)
+	assert.Equal(t, "a", obj.Name)
 }
 
 func TestEmbeddedObjects(t *testing.T) {
@@ -1090,6 +1115,17 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.Equal(t, obj2.Cell, objects[1].Cell)
 	assert.Equal(t, obj2.Icon, objects[1].Icon)
 	assert.Equal(t, obj2.IconExtension, objects[1].IconExtension)
+
+	// Test get embedded objects which share the same OLE object
+	ws, err := f.workSheetReader("Sheet1")
+	assert.NoError(t, err)
+	rID := ws.OleObjects.OLEObject[1].RID
+	ws.OleObjects.OLEObject[1].RID = ws.OleObjects.OLEObject[0].RID
+	objects, err = f.GetEmbeddedObjects("Sheet1")
+	assert.NoError(t, err)
+	assert.Len(t, objects, 2)
+	assert.Same(t, &objects[0].File[0], &objects[1].File[0])
+	ws.OleObjects.OLEObject[1].RID = rID
 
 	// Test get embedded objects on not exists worksheet
 	_, err = f.GetEmbeddedObjects("SheetN")
@@ -1223,6 +1259,12 @@ func TestGetVMLShapeByID(t *testing.T) {
 	// Test get VML shape by invalid shape ID
 	f.VMLDrawing["xl/drawings/vmlDrawing1.vml"] = &vmlDrawing{Shape: []xlsxShape{{ID: "_x0000_s1025"}}}
 	shape, err := f.getVMLShapeByID("xl/drawings/vmlDrawing1.vml", 1026)
+	assert.NoError(t, err)
+	assert.Empty(t, shape)
+	// Test get VML shape by invalid shape ID from decoded VML drawing
+	delete(f.VMLDrawing, "xl/drawings/vmlDrawing1.vml")
+	f.DecodeVMLDrawing["xl/drawings/vmlDrawing1.vml"] = &decodeVmlDrawing{Shape: []decodeShape{{ID: "_x0000_s1025"}}}
+	shape, err = f.getVMLShapeByID("xl/drawings/vmlDrawing1.vml", 1026)
 	assert.NoError(t, err)
 	assert.Empty(t, shape)
 }
