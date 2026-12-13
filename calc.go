@@ -7648,7 +7648,11 @@ func (fn *formulaFuncs) CHIINV(argsList *list.List) formulaArg {
 	if deg.Number < 1 {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(gammainv(1-probability.Number, 0.5*deg.Number, 2.0))
+	return newNumberFormulaArg(calcIterateInverse(calcInverseIterator{
+		name: "CHIINV",
+		fp:   probability.Number,
+		fDF:  deg.Number,
+	}, deg.Number/2, deg.Number))
 }
 
 // CHITEST function uses the chi-square test to calculate the probability that
@@ -7813,6 +7817,27 @@ func getLowRegIGamma(fA, fX float64) float64 {
 	return factor * getGammaSeries(fA, fX)
 }
 
+// getUpRegIGamma returns upper regularized incomplete gamma function.
+func getUpRegIGamma(fA, fX float64) float64 {
+	lnFactor := math.FMA(fA, math.Log(fX), -fX) - getLogGamma(fA)
+	factor := math.Exp(lnFactor)
+	if fX > fA+1 {
+		return factor * getGammaContFraction(fA, fX)
+	}
+	return 1 - factor*getGammaSeries(fA, fX)
+}
+
+// getChiSqDistRT returns right tail for the Chi-Square distribution.
+func getChiSqDistRT(fX, fDF float64) float64 {
+	if fX <= 0 {
+		return 1
+	}
+	if fDF == 1 {
+		return math.Erfc(math.Sqrt(fX / 2))
+	}
+	return getUpRegIGamma(fDF/2, fX/2)
+}
+
 // getChiSqDistCDF returns left tail for the Chi-Square distribution.
 func getChiSqDistCDF(fX, fDF float64) float64 {
 	if fX <= 0 {
@@ -7920,8 +7945,13 @@ type calcInverseIterator struct {
 
 // callBack implements the callback function for the inverse iterator.
 func (iterator *calcInverseIterator) callBack(x float64) float64 {
-	if iterator.name == "CHISQ.INV" {
+	switch iterator.name {
+	case "CHISQ.INV":
 		return iterator.fp - getChiSqDistCDF(x, iterator.fDF)
+	case "CHIINV":
+		return getChiSqDistRT(x, iterator.fDF) - iterator.fp
+	case "GAMMA.INV":
+		return iterator.fp - getLowRegIGamma(iterator.fDF, x)
 	}
 	return iterator.fp - getTDist(x, iterator.fDF, iterator.nT)
 }
@@ -8656,30 +8686,14 @@ func (fn *formulaFuncs) GAMMADIST(argsList *list.List) formulaArg {
 // gammainv returns the inverse of the Gamma distribution for the specified
 // value.
 func gammainv(probability, alpha, beta float64) float64 {
-	xLo, xHi := 0.0, alpha*beta*5
-	dx, x, xNew, result := 1024.0, 1.0, 1.0, 0.0
-	for i := 0; math.Abs(dx) > 8.88e-016 && i <= 256; i++ {
-		result = incompleteGamma(alpha, x/beta) / math.Gamma(alpha)
-		e := result - probability
-		if e == 0 {
-			dx = 0
-		} else if e < 0 {
-			xLo = x
-		} else {
-			xHi = x
-		}
-		pdf := (1 / (math.Pow(beta, alpha) * math.Gamma(alpha))) * math.Pow(x, alpha-1) * math.Exp(0-(x/beta))
-		if pdf != 0 {
-			dx = e / pdf
-			xNew = x - dx
-		}
-		if xNew < xLo || xNew > xHi || pdf == 0 {
-			xNew = (xLo + xHi) / 2
-			dx = xNew - x
-		}
-		x = xNew
+	if probability == 0 {
+		return 0
 	}
-	return x
+	return beta * calcIterateInverse(calcInverseIterator{
+		name: "GAMMA.INV",
+		fp:   probability,
+		fDF:  alpha,
+	}, alpha/2, alpha)
 }
 
 // GAMMAdotINV function returns the inverse of the Gamma Cumulative
