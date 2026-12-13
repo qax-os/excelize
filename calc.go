@@ -12558,8 +12558,21 @@ func (fn *formulaFuncs) DATE(argsList *list.List) formulaArg {
 	if year.Type != ArgNumber || month.Type != ArgNumber || day.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "DATE requires 3 number arguments")
 	}
-	d := makeDate(int(year.Number), time.Month(month.Number), int(day.Number))
-	return newNumberFormulaArg(daysBetween(excelMinTime1900.Unix(), d) + 1)
+	y := int(year.Number)
+	if y < 0 || y >= 10000 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	if y < 1900 {
+		// Excel adds 1900 to a year between 0 and 1899
+		y += 1900
+	}
+	d := makeDate(y, time.Month(month.Number), int(day.Number))
+	serial := float64((d-excelMinTime1900.Unix())/86400 + 1)
+	if serial < 0 || serial > 2958465 {
+		// before 1900-01-00 or after 9999-12-31
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	return newNumberFormulaArg(serial)
 }
 
 // calcDateDif is an implementation of the formula function DATEDIF,

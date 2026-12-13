@@ -1686,6 +1686,12 @@ func TestCalcCellValue(t *testing.T) {
 		"DATE(2020,10,21)":   "44125",
 		"DATE(2020,10,21)+1": "44126",
 		"DATE(1900,1,1)":     "1",
+		"DATE(1900,1,0)":     "0",
+		"DATE(1900,3,1)":     "61",
+		"DATE(108,1,2)":      "39449",
+		"DATE(0,1,1)":        "1",
+		"DATE(1899,12,31)":   "693962",
+		"DATE(9999,12,31)":   "2958465",
 		// DATEDIF
 		"DATEDIF(43101,43101,\"D\")":  "0",
 		"DATEDIF(43101,43891,\"d\")":  "790",
@@ -4066,6 +4072,10 @@ func TestCalcCellValue(t *testing.T) {
 		"DATE(\"text\",10,21)":   {"#VALUE!", "DATE requires 3 number arguments"},
 		"DATE(2020,\"text\",21)": {"#VALUE!", "DATE requires 3 number arguments"},
 		"DATE(2020,10,\"text\")": {"#VALUE!", "DATE requires 3 number arguments"},
+		"DATE(-1,1,1)":           {"#NUM!", "#NUM!"},
+		"DATE(10000,1,1)":        {"#NUM!", "#NUM!"},
+		"DATE(1900,1,-1)":        {"#NUM!", "#NUM!"},
+		"DATE(9999,12,32)":       {"#NUM!", "#NUM!"},
 		// DATEDIF
 		"DATEDIF()":                  {"#VALUE!", "DATEDIF requires 3 number arguments"},
 		"DATEDIF(\"\",\"\",\"\")":    {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
