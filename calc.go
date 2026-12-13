@@ -15236,10 +15236,15 @@ func (fn *formulaFuncs) UNICHAR(argsList *list.List) formulaArg {
 	if numArg.Type != ArgNumber {
 		return numArg
 	}
-	if numArg.Number <= 0 || numArg.Number > 55295 {
+	num := int(numArg.Number)
+	if num <= 0 || num > unicode.MaxRune {
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
-	return newStringFormulaArg(string(rune(numArg.Number)))
+	if num >= 0xD800 && num <= 0xDFFF {
+		// a surrogate half is not a character on its own
+		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	}
+	return newStringFormulaArg(string(rune(num)))
 }
 
 // UNICODE function returns the code point for the first character of a
