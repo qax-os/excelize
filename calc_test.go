@@ -1319,6 +1319,8 @@ func TestCalcCellValue(t *testing.T) {
 		// NORMDIST
 		"NORMDIST(0.8,1,0.3,TRUE)": "0.252492537546923",
 		"NORMDIST(50,40,20,FALSE)": "0.017603266338215",
+		"NORMDIST(-10,0,1,TRUE)":   "7.61985302416059E-24",
+		"NORMDIST(-30,0,1,TRUE)":   "4.90671392714876E-198",
 		// NORM.INV
 		"NORM.INV(0.6,5,2)": "5.50669420572",
 		// NORMINV
@@ -3730,7 +3732,10 @@ func TestCalcCellValue(t *testing.T) {
 		"NORMDIST(0,\"\",0,FALSE)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"NORMDIST(0,0,\"\",FALSE)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"NORMDIST(0,0,0,\"\")":     {"#VALUE!", "strconv.ParseBool: parsing \"\": invalid syntax"},
-		"NORMDIST(0,0,-1,TRUE)":    {"#N/A", "#N/A"},
+		"NORMDIST(0,0,-1,TRUE)":    {"#NUM!", "#NUM!"},
+		"NORMDIST(1,0,0,TRUE)":     {"#NUM!", "#NUM!"},
+		"NORMDIST(1,0,0,FALSE)":    {"#NUM!", "#NUM!"},
+		"NORM.DIST(1,0,0,TRUE)":    {"#NUM!", "#NUM!"},
 		// NORM.INV
 		"NORM.INV()": {"#VALUE!", "NORM.INV requires 3 arguments"},
 		// NORMINV
