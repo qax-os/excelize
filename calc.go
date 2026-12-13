@@ -14394,7 +14394,7 @@ func (fn *formulaFuncs) find(name string, argsList *list.List) formulaArg {
 		if search {
 			findText, withinText = strings.ToUpper(findText), strings.ToUpper(withinText)
 		}
-		offset, ok := matchPattern(findText, withinText, dbcs, startNum)
+		offset, ok := matchPattern(findText, withinText, dbcs, search, startNum)
 		if !ok {
 			return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 		}
@@ -15677,9 +15677,11 @@ func matchPatternToRegExp(findText string, dbcs bool) (string, bool) {
 }
 
 // matchPattern finds whether the text matches or satisfies the pattern
-// string. The pattern supports '*' and '?' wildcards in the pattern string.
-func matchPattern(findText, withinText string, dbcs bool, startNum int) (int, bool) {
+// string. The pattern supports '*' and '?' wildcards in the pattern string
+// when wildcards is true, as in SEARCH; FIND looks for them literally.
+func matchPattern(findText, withinText string, dbcs, wildcards bool, startNum int) (int, bool) {
 	exp, wildCard := matchPatternToRegExp(findText, dbcs)
+	wildCard = wildCard && wildcards
 	offset := 1
 	for idx := range withinText {
 		if offset < startNum {
