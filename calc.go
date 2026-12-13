@@ -6531,8 +6531,7 @@ func (fn *formulaFuncs) TRUNC(argsList *list.List) formulaArg {
 	if argsList.Len() == 0 {
 		return newErrorFormulaArg(formulaErrorVALUE, "TRUNC requires at least 1 argument")
 	}
-	var digits, adjust, rtrim float64
-	var err error
+	var digits float64
 	number := argsList.Front().Value.(formulaArg).ToNumber()
 	if number.Type == ArgError {
 		return number
@@ -6545,17 +6544,41 @@ func (fn *formulaFuncs) TRUNC(argsList *list.List) formulaArg {
 		digits = d.Number
 		digits = math.Floor(digits)
 	}
-	adjust = math.Pow(10, digits)
-	x := int((math.Abs(number.Number) - math.Abs(float64(int(number.Number)))) * adjust)
-	if x != 0 {
-		if rtrim, err = strconv.ParseFloat(strings.TrimRight(strconv.Itoa(x), "0"), 64); err != nil {
-			return newErrorFormulaArg(formulaErrorVALUE, err.Error())
-		}
+	return newNumberFormulaArg(truncDecimal(number.Number, digits))
+}
+
+// truncDecimal truncates the number to the given number of decimal digits
+// (or tens, hundreds, ... for negative digits) without rounding. It cuts the
+// shortest decimal representation of the number, so neither binary floating
+// point error (0.29 * 100 is 28.999999999999996) nor integer overflow for
+// numbers beyond the range of int changes the result.
+func truncDecimal(number, digits float64) float64 {
+	if number == 0 || math.IsInf(number, 0) || math.IsNaN(number) {
+		return number
 	}
-	if (digits > 0) && (rtrim < adjust/10) {
-		return newNumberFormulaArg(number.Number)
+	if digits > 324 {
+		digits = 324
+	} else if digits < -324 {
+		digits = -324
 	}
-	return newNumberFormulaArg(float64(int(number.Number*adjust)) / adjust)
+	text := strconv.FormatFloat(number, 'e', -1, 64)
+	mantissa, exponent, _ := strings.Cut(text, "e")
+	exp, _ := strconv.Atoi(exponent)
+	sign := ""
+	if mantissa[0] == '-' {
+		sign, mantissa = "-", mantissa[1:]
+	}
+	// significant digits, the first of them in front of the decimal point
+	sig := strings.Replace(mantissa, ".", "", 1)
+	keep := exp + 1 + int(digits)
+	if keep <= 0 {
+		return 0
+	}
+	if keep < len(sig) {
+		sig = sig[:keep]
+	}
+	result, _ := strconv.ParseFloat(fmt.Sprintf("%s0.%se%d", sign, sig, exp+1), 64)
+	return result
 }
 
 // Statistical Functions
