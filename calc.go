@@ -14355,10 +14355,10 @@ func (fn *formulaFuncs) prepareFindArgs(name string, argsList *list.List) formul
 		if numArg.Type != ArgNumber {
 			return numArg
 		}
-		if numArg.Number < 0 {
+		startNum = int(numArg.Number)
+		if startNum < 1 {
 			return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 		}
-		startNum = int(numArg.Number)
 	}
 	return newListFormulaArg([]formulaArg{newNumberFormulaArg(float64(startNum))})
 }
