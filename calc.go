@@ -8733,9 +8733,9 @@ func (fn *formulaFuncs) GAMMALN(argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorVALUE, "GAMMALN requires 1 numeric argument")
 	}
 	if x.Number <= 0 {
-		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(math.Log(math.Gamma(x.Number)))
+	return newNumberFormulaArg(getLogGamma(x.Number))
 }
 
 // GAMMALNdotPRECISE function returns the natural logarithm of the Gamma

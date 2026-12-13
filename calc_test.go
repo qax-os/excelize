@@ -1220,8 +1220,11 @@ func TestCalcCellValue(t *testing.T) {
 		"GAMMAINV(0.5,3,2)":   "5.34812062744712",
 		"GAMMAINV(0.5,0.5,1)": "0.227468211559786",
 		// GAMMALN
-		"GAMMALN(4.5)":    "2.45373657084244",
-		"GAMMALN(INT(1))": "0",
+		"GAMMALN(4.5)":     "2.45373657084244",
+		"GAMMALN(INT(1))":  "0",
+		"GAMMALN(171.7)":   "710.171612940375",
+		"GAMMALN(1000000)": "12815504.5691476",
+		"GAMMALN(1E+300)":  "6.89775527898214E+302",
 		// GAMMALN.PRECISE
 		"GAMMALN.PRECISE(0.4)":  "0.796677817701784",
 		"GAMMALN.PRECISE(0.75)": "0.203280951431295",
@@ -3541,8 +3544,9 @@ func TestCalcCellValue(t *testing.T) {
 		// GAMMALN
 		"GAMMALN()":       {"#VALUE!", "GAMMALN requires 1 numeric argument"},
 		"GAMMALN(F1)":     {"#VALUE!", "GAMMALN requires 1 numeric argument"},
-		"GAMMALN(0)":      {"#N/A", "#N/A"},
-		"GAMMALN(INT(0))": {"#N/A", "#N/A"},
+		"GAMMALN(0)":      {"#NUM!", "#NUM!"},
+		"GAMMALN(INT(0))": {"#NUM!", "#NUM!"},
+		"GAMMALN(-1.5)":   {"#NUM!", "#NUM!"},
 		// GAMMALN.PRECISE
 		"GAMMALN.PRECISE()":     {"#VALUE!", "GAMMALN.PRECISE requires 1 numeric argument"},
 		"GAMMALN.PRECISE(\"\")": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
