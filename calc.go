@@ -33,6 +33,7 @@ import (
 	"unsafe"
 
 	"github.com/xuri/efp"
+	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 )
@@ -14133,10 +14134,16 @@ func (fn *formulaFuncs) CHAR(argsList *list.List) formulaArg {
 		return arg
 	}
 	num := int(arg.Number)
-	if num < 0 || num > MaxFieldLength {
+	if num < 1 || num > MaxFieldLength {
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
-	return newStringFormulaArg(fmt.Sprintf("%c", num))
+	// Excel uses the Windows-1252 character set: CHAR(128) is the euro sign.
+	// The five codes Windows-1252 leaves undefined stay control characters.
+	r := charmap.Windows1252.DecodeByte(byte(num))
+	if r == utf8.RuneError {
+		r = rune(num)
+	}
+	return newStringFormulaArg(string(r))
 }
 
 // CLEAN removes all non-printable characters from a supplied text string. The
@@ -14172,16 +14179,21 @@ func (fn *formulaFuncs) code(name string, argsList *list.List) formulaArg {
 	}
 	text := argsList.Front().Value.(formulaArg).Value()
 	if len(text) == 0 {
-		if name == "CODE" {
-			return newNumberFormulaArg(0)
-		}
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
+	r, _ := utf8.DecodeRuneInString(text)
 	if name == "UNICODE" {
-		r, _ := utf8.DecodeRuneInString(text)
 		return newNumberFormulaArg(float64(r))
 	}
-	return newNumberFormulaArg(float64(text[0]))
+	// CODE returns the Windows-1252 code of the character, as CHAR takes
+	// it, and the code of "?" for a character outside that character set
+	if b, ok := charmap.Windows1252.EncodeRune(r); ok {
+		return newNumberFormulaArg(float64(b))
+	}
+	if r == 0x81 || r == 0x8D || r == 0x8F || r == 0x90 || r == 0x9D {
+		return newNumberFormulaArg(float64(r))
+	}
+	return newNumberFormulaArg('?')
 }
 
 // CONCAT function joins together a series of supplied text strings into one
