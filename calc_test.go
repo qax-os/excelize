@@ -1937,6 +1937,9 @@ func TestCalcCellValue(t *testing.T) {
 		"FIND(\"\",\"Original Text\")":              "1",
 		"FIND(\"\",\"Original Text\",2)":            "2",
 		"FIND(\"s\",\"Sales\",2)":                   "5",
+		"FIND(\"?\",\"a?b\")":                       "2",
+		"FIND(\"*\",\"a*b\")":                       "2",
+		"FIND(\"b?\",\"ab?c\")":                     "2",
 		"FIND(D1:E2,\"Month\")":                     "1",
 		"FIND(\"\\\",\"prefix C:\\Original Text\")": "10",
 		// FINDB
@@ -1947,6 +1950,9 @@ func TestCalcCellValue(t *testing.T) {
 		"FINDB(\"\",\"Original Text\")":              "1",
 		"FINDB(\"\",\"Original Text\",2)":            "2",
 		"FINDB(\"s\",\"Sales\",2)":                   "5",
+		"FINDB(\"?\",\"a?b\")":                       "2",
+		"FINDB(\"*\",\"a*b\")":                       "2",
+		"FINDB(\"b?\",\"ab?c\")":                     "2",
 		"FINDB(\"\\\",\"prefix C:\\Original Text\")": "10",
 		// LEFT
 		"LEFT(\"Original Text\")":                                             "O",
@@ -4247,12 +4253,16 @@ func TestCalcCellValue(t *testing.T) {
 		"FIND()":                 {"#VALUE!", "FIND requires at least 2 arguments"},
 		"FIND(1,2,3,4)":          {"#VALUE!", "FIND allows at most 3 arguments"},
 		"FIND(\"x\",\"\")":       {"#VALUE!", "#VALUE!"},
+		"FIND(\"a*c\",\"abc\")":  {"#VALUE!", "#VALUE!"},
+		"FIND(\"?\",\"abc\")":    {"#VALUE!", "#VALUE!"},
 		"FIND(\"x\",\"x\",-1)":   {"#VALUE!", "#VALUE!"},
 		"FIND(\"x\",\"x\",\"\")": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		// FINDB
 		"FINDB()":                 {"#VALUE!", "FINDB requires at least 2 arguments"},
 		"FINDB(1,2,3,4)":          {"#VALUE!", "FINDB allows at most 3 arguments"},
 		"FINDB(\"x\",\"\")":       {"#VALUE!", "#VALUE!"},
+		"FINDB(\"a*c\",\"abc\")":  {"#VALUE!", "#VALUE!"},
+		"FINDB(\"?\",\"abc\")":    {"#VALUE!", "#VALUE!"},
 		"FINDB(\"x\",\"x\",-1)":   {"#VALUE!", "#VALUE!"},
 		"FINDB(\"x\",\"x\",\"\")": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		// LEFT
