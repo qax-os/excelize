@@ -13681,6 +13681,10 @@ func (fn *formulaFuncs) YEARFRAC(argsList *list.List) formulaArg {
 			return basis
 		}
 	}
+	if start.Number > end.Number {
+		// Excel measures the time between the two dates in either order
+		start, end = end, start
+	}
 	return yearFrac(start.Number, end.Number, int(basis.Number))
 }
 
