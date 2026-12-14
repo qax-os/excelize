@@ -743,7 +743,7 @@ func TestCalcCellValue(t *testing.T) {
 		"PRODUCT(3,6)":                       "18",
 		"PRODUCT(\"3\",\"6\")":               "18",
 		"PRODUCT(PRODUCT(1),3,6)":            "18",
-		"PRODUCT(C1:C2)":                     "0",
+		"PRODUCT(C2:C3)":                     "0",
 		"PRODUCT(Sheet1!A1:Sheet1!A1:A2,A2)": "4",
 		// QUOTIENT
 		"QUOTIENT(5,2)":             "2",
