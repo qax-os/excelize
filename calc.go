@@ -10265,7 +10265,6 @@ func (fn *formulaFuncs) NORMDIST(argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
 	if cumulative.Number == 1 {
-		// erfc keeps the digits of the lower tail, where 1 + erf(z) is 1 - 1
 		return newNumberFormulaArg(0.5 * math.Erfc(-(x.Number-mean.Number)/(stdDev.Number*math.Sqrt(2))))
 	}
 	return newNumberFormulaArg((1 / (math.Sqrt(2*math.Pi) * stdDev.Number)) * math.Exp(0-(math.Pow(x.Number-mean.Number, 2)/(2*(stdDev.Number*stdDev.Number)))))
@@ -15242,7 +15241,6 @@ func (fn *formulaFuncs) UNICHAR(argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
 	if num >= 0xD800 && num <= 0xDFFF {
-		// a surrogate half is not a character on its own
 		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
 	}
 	return newStringFormulaArg(string(rune(num)))

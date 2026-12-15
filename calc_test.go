@@ -2157,15 +2157,14 @@ func TestCalcCellValue(t *testing.T) {
 		"TRIM(\"\u00a0a\u00a0\")": "\u00a0a\u00a0",
 		"TRIM(\"\ta\t\")":         "\ta\t",
 		// UNICHAR
-		"UNICHAR(65)":              "A",
-		"UNICHAR(97)":              "a",
-		"UNICHAR(63)":              "?",
-		"UNICHAR(51)":              "3",
-		"UNICHAR(55295)":           "\uD7FF",
-		"UNICHAR(57344)":           "\uE000",
-		"UNICHAR(128512)":          "\U0001F600",
-		"UNICHAR(1114111)":         "\U0010FFFF",
-		"UNICODE(UNICHAR(128512))": "128512",
+		"UNICHAR(65)":      "A",
+		"UNICHAR(97)":      "a",
+		"UNICHAR(63)":      "?",
+		"UNICHAR(51)":      "3",
+		"UNICHAR(55295)":   "\uD7FF",
+		"UNICHAR(57344)":   "\uE000",
+		"UNICHAR(128512)":  "\U0001F600",
+		"UNICHAR(1114111)": "\U0010FFFF",
 		// UNICODE
 		"UNICODE(\"Alpha\")":       "65",
 		"UNICODE(\"alpha\")":       "97",
@@ -2174,6 +2173,7 @@ func TestCalcCellValue(t *testing.T) {
 		"UNICODE(\"\u00E9\")":      "233",
 		"UNICODE(\"\u2603\")":      "9731",
 		"UNICODE(\"\U0001F600x\")": "128512",
+		"UNICODE(UNICHAR(128512))": "128512",
 		// UNIQUE
 		"TEXTJOIN(\",\",TRUE,UNIQUE(D2:D9))":               "Jan,Feb",
 		"TEXTJOIN(\",\",TRUE,UNIQUE(D2:D9, FALSE, FALSE))": "Jan,Feb",
@@ -3725,7 +3725,8 @@ func TestCalcCellValue(t *testing.T) {
 		"NEGBINOMDIST(6,12,-1)":     {"#NUM!", "#NUM!"},
 		"NEGBINOMDIST(6,12,2)":      {"#NUM!", "#NUM!"},
 		// NORM.DIST
-		"NORM.DIST()": {"#VALUE!", "NORM.DIST requires 4 arguments"},
+		"NORM.DIST()":           {"#VALUE!", "NORM.DIST requires 4 arguments"},
+		"NORM.DIST(1,0,0,TRUE)": {"#NUM!", "#NUM!"},
 		// NORMDIST
 		"NORMDIST()":               {"#VALUE!", "NORMDIST requires 4 arguments"},
 		"NORMDIST(\"\",0,0,FALSE)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
@@ -3735,7 +3736,6 @@ func TestCalcCellValue(t *testing.T) {
 		"NORMDIST(0,0,-1,TRUE)":    {"#NUM!", "#NUM!"},
 		"NORMDIST(1,0,0,TRUE)":     {"#NUM!", "#NUM!"},
 		"NORMDIST(1,0,0,FALSE)":    {"#NUM!", "#NUM!"},
-		"NORM.DIST(1,0,0,TRUE)":    {"#NUM!", "#NUM!"},
 		// NORM.INV
 		"NORM.INV()": {"#VALUE!", "NORM.INV requires 3 arguments"},
 		// NORMINV
