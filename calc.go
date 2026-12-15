@@ -12563,13 +12563,12 @@ func (fn *formulaFuncs) DATE(argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
 	if y < 1900 {
-		// Excel adds 1900 to a year between 0 and 1899
 		y += 1900
 	}
 	d := makeDate(y, time.Month(month.Number), int(day.Number))
 	serial := float64((d-excelMinTime1900.Unix())/86400 + 1)
 	if serial < 0 || serial > 2958465 {
-		// before 1900-01-00 or after 9999-12-31
+		// Before 1900-01-00 or after 9999-12-31
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
 	return newNumberFormulaArg(serial)
@@ -13695,7 +13694,6 @@ func (fn *formulaFuncs) YEARFRAC(argsList *list.List) formulaArg {
 		}
 	}
 	if start.Number > end.Number {
-		// Excel measures the time between the two dates in either order
 		start, end = end, start
 	}
 	return yearFrac(start.Number, end.Number, int(basis.Number))
