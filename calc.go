@@ -8601,10 +8601,14 @@ func (fn *formulaFuncs) GAMMA(argsList *list.List) formulaArg {
 	if number.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "GAMMA requires 1 numeric argument")
 	}
-	if number.Number <= 0 {
-		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	if number.Number <= 0 && number.Number == math.Floor(number.Number) {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(math.Gamma(number.Number))
+	gamma := math.Gamma(number.Number)
+	if math.IsInf(gamma, 0) || math.IsNaN(gamma) {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	return newNumberFormulaArg(gamma)
 }
 
 // GAMMAdotDIST function returns the Gamma Distribution, which is frequently

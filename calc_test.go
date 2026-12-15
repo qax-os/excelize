@@ -1207,6 +1207,10 @@ func TestCalcCellValue(t *testing.T) {
 		"GAMMA(1.5)":     "0.886226925452758",
 		"GAMMA(5.5)":     "52.3427777845535",
 		"GAMMA(\"5.5\")": "52.3427777845535",
+		"GAMMA(-0.5)":    "-3.54490770181103",
+		"GAMMA(-1.5)":    "2.36327180120735",
+		"GAMMA(-2.5)":    "-0.945308720482942",
+		"GAMMA(171)":     "7.257415615308E+306",
 		// GAMMA.DIST
 		"GAMMA.DIST(6,3,2,FALSE)": "0.112020903827694",
 		"GAMMA.DIST(6,3,2,TRUE)":  "0.576809918873156",
@@ -3506,9 +3510,12 @@ func TestCalcCellValue(t *testing.T) {
 		// GAMMA
 		"GAMMA()":       {"#VALUE!", "GAMMA requires 1 numeric argument"},
 		"GAMMA(F1)":     {"#VALUE!", "GAMMA requires 1 numeric argument"},
-		"GAMMA(0)":      {"#N/A", "#N/A"},
-		"GAMMA(\"0\")":  {"#N/A", "#N/A"},
-		"GAMMA(INT(0))": {"#N/A", "#N/A"},
+		"GAMMA(0)":      {"#NUM!", "#NUM!"},
+		"GAMMA(\"0\")":  {"#NUM!", "#NUM!"},
+		"GAMMA(INT(0))": {"#NUM!", "#NUM!"},
+		"GAMMA(-1)":     {"#NUM!", "#NUM!"},
+		"GAMMA(-2)":     {"#NUM!", "#NUM!"},
+		"GAMMA(172)":    {"#NUM!", "#NUM!"},
 		// GAMMA.DIST
 		"GAMMA.DIST()":               {"#VALUE!", "GAMMA.DIST requires 4 arguments"},
 		"GAMMA.DIST(\"\",3,2,FALSE)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
