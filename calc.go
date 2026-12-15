@@ -3500,8 +3500,8 @@ func (fn *formulaFuncs) IMCOS(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(cmplx.Cos(inumber), value[len(value)-1:]))
 }
 
-// IMCOSH function returns the hyperbolic cosine of a supplied complex number. The syntax
-// of the function is:
+// IMCOSH function returns the hyperbolic cosine of a supplied complex number.
+// The syntax of the function is:
 //
 //	IMCOSH(inumber)
 func (fn *formulaFuncs) IMCOSH(argsList *list.List) formulaArg {
@@ -3634,8 +3634,8 @@ func (fn *formulaFuncs) IMLN(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(num, value[len(value)-1:]))
 }
 
-// IMLOG10 function returns the common (base 10) logarithm of a supplied
-// complex number. The syntax of the function is:
+// IMLOG10 function returns the common (base 10) logarithm of a supplied complex
+// number. The syntax of the function is:
 //
 //	IMLOG10(inumber)
 func (fn *formulaFuncs) IMLOG10(argsList *list.List) formulaArg {
@@ -3654,8 +3654,8 @@ func (fn *formulaFuncs) IMLOG10(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(num, value[len(value)-1:]))
 }
 
-// IMLOG2 function calculates the base 2 logarithm of a supplied complex
-// number. The syntax of the function is:
+// IMLOG2 function calculates the base 2 logarithm of a supplied complex number.
+// The syntax of the function is:
 //
 //	IMLOG2(inumber)
 func (fn *formulaFuncs) IMLOG2(argsList *list.List) formulaArg {
@@ -3674,8 +3674,8 @@ func (fn *formulaFuncs) IMLOG2(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(num/cmplx.Log(2), value[len(value)-1:]))
 }
 
-// IMPOWER function returns a supplied complex number, raised to a given
-// power. The syntax of the function is:
+// IMPOWER function returns a supplied complex number, raised to a given power.
+// The syntax of the function is:
 //
 //	IMPOWER(inumber,number)
 func (fn *formulaFuncs) IMPOWER(argsList *list.List) formulaArg {
@@ -3808,8 +3808,8 @@ func (fn *formulaFuncs) IMSIN(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(cmplx.Sin(inumber), value[len(value)-1:]))
 }
 
-// IMSINH function returns the hyperbolic sine of a supplied complex number.
-// The syntax of the function is:
+// IMSINH function returns the hyperbolic sine of a supplied complex number. The
+// syntax of the function is:
 //
 //	IMSINH(inumber)
 func (fn *formulaFuncs) IMSINH(argsList *list.List) formulaArg {
@@ -3866,8 +3866,8 @@ func (fn *formulaFuncs) IMSUB(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(i1-i2, "i"))
 }
 
-// IMSUM function calculates the sum of two or more complex numbers. The
-// syntax of the function is:
+// IMSUM function calculates the sum of two or more complex numbers. The syntax
+// of the function is:
 //
 //	IMSUM(inumber1,inumber2,...)
 func (fn *formulaFuncs) IMSUM(argsList *list.List) formulaArg {
@@ -3998,8 +3998,8 @@ func (fn *formulaFuncs) ABS(argsList *list.List) formulaArg {
 }
 
 // ACOS function calculates the arccosine (i.e. the inverse cosine) of a given
-// number, and returns an angle, in radians, between 0 and π. The syntax of
-// the function is:
+// number, and returns an angle, in radians, between 0 and π. The syntax of the
+// function is:
 //
 //	ACOS(number)
 func (fn *formulaFuncs) ACOS(argsList *list.List) formulaArg {
@@ -8733,9 +8733,9 @@ func (fn *formulaFuncs) GAMMALN(argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorVALUE, "GAMMALN requires 1 numeric argument")
 	}
 	if x.Number <= 0 {
-		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(math.Log(math.Gamma(x.Number)))
+	return newNumberFormulaArg(getLogGamma(x.Number))
 }
 
 // GAMMALNdotPRECISE function returns the natural logarithm of the Gamma
@@ -12558,8 +12558,20 @@ func (fn *formulaFuncs) DATE(argsList *list.List) formulaArg {
 	if year.Type != ArgNumber || month.Type != ArgNumber || day.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "DATE requires 3 number arguments")
 	}
-	d := makeDate(int(year.Number), time.Month(month.Number), int(day.Number))
-	return newNumberFormulaArg(daysBetween(excelMinTime1900.Unix(), d) + 1)
+	y := int(year.Number)
+	if y < 0 || y >= 10000 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	if y < 1900 {
+		y += 1900
+	}
+	d := makeDate(y, time.Month(month.Number), int(day.Number))
+	serial := float64((d-excelMinTime1900.Unix())/86400 + 1)
+	if serial < 0 || serial > 2958465 {
+		// Before 1900-01-00 or after 9999-12-31
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	return newNumberFormulaArg(serial)
 }
 
 // calcDateDif is an implementation of the formula function DATEDIF,
@@ -13681,6 +13693,9 @@ func (fn *formulaFuncs) YEARFRAC(argsList *list.List) formulaArg {
 			return basis
 		}
 	}
+	if start.Number > end.Number {
+		start, end = end, start
+	}
 	return yearFrac(start.Number, end.Number, int(basis.Number))
 }
 
@@ -14355,10 +14370,10 @@ func (fn *formulaFuncs) prepareFindArgs(name string, argsList *list.List) formul
 		if numArg.Type != ArgNumber {
 			return numArg
 		}
-		if numArg.Number < 0 {
+		startNum = int(numArg.Number)
+		if startNum < 1 {
 			return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 		}
-		startNum = int(numArg.Number)
 	}
 	return newListFormulaArg([]formulaArg{newNumberFormulaArg(float64(startNum))})
 }
@@ -14381,7 +14396,7 @@ func (fn *formulaFuncs) find(name string, argsList *list.List) formulaArg {
 		if search {
 			findText, withinText = strings.ToUpper(findText), strings.ToUpper(withinText)
 		}
-		offset, ok := matchPattern(findText, withinText, dbcs, startNum)
+		offset, ok := matchPattern(findText, withinText, dbcs, search, startNum)
 		if !ok {
 			return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 		}
@@ -15519,8 +15534,8 @@ func (fn *formulaFuncs) IF(argsList *list.List) formulaArg {
 
 // Lookup and Reference Functions
 
-// ADDRESS function takes a row and a column number and returns a cell
-// reference as a text string. The syntax of the function is:
+// ADDRESS function takes a row and a column number and returns a cell reference
+// as a text string. The syntax of the function is:
 //
 //	ADDRESS(row_num,column_num,[abs_num],[a1],[sheet_text])
 func (fn *formulaFuncs) ADDRESS(argsList *list.List) formulaArg {
@@ -15614,8 +15629,8 @@ func (fn *formulaFuncs) ANCHORARRAY(argsList *list.List) formulaArg {
 	return newMatrixFormulaArg(mtx)
 }
 
-// CHOOSE function returns a value from an array, that corresponds to a
-// supplied index number (position). The syntax of the function is:
+// CHOOSE function returns a value from an array, that corresponds to a supplied
+// index number (position). The syntax of the function is:
 //
 //	CHOOSE(index_num,value1,[value2],...)
 func (fn *formulaFuncs) CHOOSE(argsList *list.List) formulaArg {
@@ -15663,10 +15678,12 @@ func matchPatternToRegExp(findText string, dbcs bool) (string, bool) {
 	return fmt.Sprintf("^%s", exp), wildCard
 }
 
-// matchPattern finds whether the text matches or satisfies the pattern
-// string. The pattern supports '*' and '?' wildcards in the pattern string.
-func matchPattern(findText, withinText string, dbcs bool, startNum int) (int, bool) {
+// matchPattern finds whether the text matches or satisfies the pattern string.
+// The pattern supports * and ? wildcards in the pattern string when wildcards
+// is true, as in SEARCH; FIND looks for them literally.
+func matchPattern(findText, withinText string, dbcs, wildcards bool, startNum int) (int, bool) {
 	exp, wildCard := matchPatternToRegExp(findText, dbcs)
+	wildCard = wildCard && wildcards
 	offset := 1
 	for idx := range withinText {
 		if offset < startNum {
@@ -15687,9 +15704,9 @@ func matchPattern(findText, withinText string, dbcs bool, startNum int) (int, bo
 }
 
 // matchPatternWholeText reports whether the whole text matches the pattern
-// string, in which the '*' and '?' wildcards are supported. In contrast to
-// the matchPattern function, which serves the FIND and SEARCH functions and
-// reports any occurrence of the pattern, the match is anchored at both ends
+// string, in which the '*' and '?' wildcards are supported. In contrast to the
+// matchPattern function, which serves the FIND and SEARCH functions and reports
+// any occurrence of the pattern, the match is anchored at both ends
 // of the text, as required by the wildcard match mode of the lookup
 // functions.
 func matchPatternWholeText(findText, withinText string) bool {
@@ -15702,8 +15719,8 @@ func matchPatternWholeText(findText, withinText string) bool {
 }
 
 // compareFormulaArg compares the left-hand sides and the right-hand sides'
-// formula arguments by given conditions such as case-sensitive, if exact
-// match, and make compare result as formula criteria condition type.
+// formula arguments by given conditions such as case-sensitive, if exact match,
+// and make compare result as formula criteria condition type.
 func compareFormulaArg(lhs, rhs, matchMode formulaArg, caseSensitive bool) byte {
 	if lhs.Type != rhs.Type {
 		return criteriaNe
@@ -15755,8 +15772,8 @@ func compareFormulaArgList(lhs, rhs, matchMode formulaArg, caseSensitive bool) b
 	return criteriaEq
 }
 
-// compareFormulaArgMatrix compares the left-hand sides and the right-hand sides'
-// matrix type formula arguments.
+// compareFormulaArgMatrix compares the left-hand sides and the right-hand
+// sides' matrix type formula arguments.
 func compareFormulaArgMatrix(lhs, rhs, matchMode formulaArg, caseSensitive bool) byte {
 	if len(lhs.Matrix) < len(rhs.Matrix) {
 		return criteriaL
