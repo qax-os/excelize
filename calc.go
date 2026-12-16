@@ -2175,6 +2175,22 @@ func formulaCriteriaEval(val formulaArg, criteria *formulaCriteria) (result bool
 	return
 }
 
+// formulaCriteriaMatch returns whether the cell value matches the criteria of
+// the SUMIF and IFS series formula functions. For the equal condition of a
+// numeric criteria, a text cell which holds a number is compared by its
+// numeric value, so the criteria "0123" matches the text cells "0123" and
+// "123" in the same way as it matches the number 123.
+func formulaCriteriaMatch(val formulaArg, criteria *formulaCriteria) bool {
+	if criteria.Type == criteriaEq && criteria.Condition.Type == ArgNumber && val.Type == ArgString &&
+		!strings.ContainsAny(val.String, "_xX") {
+		if num := val.ToNumber(); num.Type == ArgNumber {
+			val = num
+		}
+	}
+	ok, _ := formulaCriteriaEval(val, criteria)
+	return ok
+}
+
 // Engineering Functions
 
 // BESSELI function the modified Bessel function, which is equivalent to the
@@ -6289,7 +6305,7 @@ func (fn *formulaFuncs) SUMIF(argsList *list.List) formulaArg {
 			if arg.Type == ArgEmpty {
 				continue
 			}
-			if ok, _ := formulaCriteriaEval(arg, criteria); ok {
+			if formulaCriteriaMatch(arg, criteria) {
 				if argsList.Len() == 3 {
 					if len(sumRange) > rowIdx && len(sumRange[rowIdx]) > colIdx {
 						arg = sumRange[rowIdx][colIdx]
@@ -8369,7 +8385,7 @@ func formulaIfsMatch(args []formulaArg) (cellRefs []cellRef, arg formulaArg) {
 		if i == 0 {
 			for rowIdx, row := range matrix {
 				for colIdx, col := range row {
-					if ok, _ := formulaCriteriaEval(col, criteria); ok {
+					if formulaCriteriaMatch(col, criteria) {
 						match = append(match, cellRef{Col: colIdx, Row: rowIdx})
 					}
 				}
@@ -8382,7 +8398,7 @@ func formulaIfsMatch(args []formulaArg) (cellRefs []cellRef, arg formulaArg) {
 					return nil, arg
 				}
 				value := matrix[ref.Row][ref.Col]
-				if ok, _ := formulaCriteriaEval(value, criteria); ok {
+				if formulaCriteriaMatch(value, criteria) {
 					match = append(match, ref)
 				}
 			}
