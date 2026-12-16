@@ -8601,10 +8601,14 @@ func (fn *formulaFuncs) GAMMA(argsList *list.List) formulaArg {
 	if number.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "GAMMA requires 1 numeric argument")
 	}
-	if number.Number <= 0 {
-		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	if number.Number <= 0 && number.Number == math.Floor(number.Number) {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(math.Gamma(number.Number))
+	gamma := math.Gamma(number.Number)
+	if math.IsInf(gamma, 0) || math.IsNaN(gamma) {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	return newNumberFormulaArg(gamma)
 }
 
 // GAMMAdotDIST function returns the Gamma Distribution, which is frequently
@@ -10261,11 +10265,11 @@ func (fn *formulaFuncs) NORMDIST(argsList *list.List) formulaArg {
 	if cumulative = argsList.Back().Value.(formulaArg).ToBool(); cumulative.Type == ArgError {
 		return cumulative
 	}
-	if stdDev.Number < 0 {
-		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	if stdDev.Number <= 0 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
 	if cumulative.Number == 1 {
-		return newNumberFormulaArg(0.5 * (1 + math.Erf((x.Number-mean.Number)/(stdDev.Number*math.Sqrt(2)))))
+		return newNumberFormulaArg(0.5 * math.Erfc(-(x.Number-mean.Number)/(stdDev.Number*math.Sqrt(2))))
 	}
 	return newNumberFormulaArg((1 / (math.Sqrt(2*math.Pi) * stdDev.Number)) * math.Exp(0-(math.Pow(x.Number-mean.Number, 2)/(2*(stdDev.Number*stdDev.Number)))))
 }
@@ -15251,10 +15255,14 @@ func (fn *formulaFuncs) UNICHAR(argsList *list.List) formulaArg {
 	if numArg.Type != ArgNumber {
 		return numArg
 	}
-	if numArg.Number <= 0 || numArg.Number > 55295 {
+	num := int(numArg.Number)
+	if num <= 0 || num > unicode.MaxRune {
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
-	return newStringFormulaArg(string(rune(numArg.Number)))
+	if num >= 0xD800 && num <= 0xDFFF {
+		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	}
+	return newStringFormulaArg(string(rune(num)))
 }
 
 // UNICODE function returns the code point for the first character of a

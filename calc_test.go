@@ -1207,6 +1207,10 @@ func TestCalcCellValue(t *testing.T) {
 		"GAMMA(1.5)":     "0.886226925452758",
 		"GAMMA(5.5)":     "52.3427777845535",
 		"GAMMA(\"5.5\")": "52.3427777845535",
+		"GAMMA(-0.5)":    "-3.54490770181103",
+		"GAMMA(-1.5)":    "2.36327180120735",
+		"GAMMA(-2.5)":    "-0.945308720482942",
+		"GAMMA(171)":     "7.257415615308E+306",
 		// GAMMA.DIST
 		"GAMMA.DIST(6,3,2,FALSE)": "0.112020903827694",
 		"GAMMA.DIST(6,3,2,TRUE)":  "0.576809918873156",
@@ -1322,6 +1326,8 @@ func TestCalcCellValue(t *testing.T) {
 		// NORMDIST
 		"NORMDIST(0.8,1,0.3,TRUE)": "0.252492537546923",
 		"NORMDIST(50,40,20,FALSE)": "0.017603266338215",
+		"NORMDIST(-10,0,1,TRUE)":   "7.61985302416059E-24",
+		"NORMDIST(-30,0,1,TRUE)":   "4.90671392714876E-198",
 		// NORM.INV
 		"NORM.INV(0.6,5,2)": "5.50669420572",
 		// NORMINV
@@ -2176,10 +2182,14 @@ func TestCalcCellValue(t *testing.T) {
 		"TRIM(\"\u00a0a\u00a0\")": "\u00a0a\u00a0",
 		"TRIM(\"\ta\t\")":         "\ta\t",
 		// UNICHAR
-		"UNICHAR(65)": "A",
-		"UNICHAR(97)": "a",
-		"UNICHAR(63)": "?",
-		"UNICHAR(51)": "3",
+		"UNICHAR(65)":      "A",
+		"UNICHAR(97)":      "a",
+		"UNICHAR(63)":      "?",
+		"UNICHAR(51)":      "3",
+		"UNICHAR(55295)":   "\uD7FF",
+		"UNICHAR(57344)":   "\uE000",
+		"UNICHAR(128512)":  "\U0001F600",
+		"UNICHAR(1114111)": "\U0010FFFF",
 		// UNICODE
 		"UNICODE(\"Alpha\")":       "65",
 		"UNICODE(\"alpha\")":       "97",
@@ -2188,6 +2198,7 @@ func TestCalcCellValue(t *testing.T) {
 		"UNICODE(\"\u00E9\")":      "233",
 		"UNICODE(\"\u2603\")":      "9731",
 		"UNICODE(\"\U0001F600x\")": "128512",
+		"UNICODE(UNICHAR(128512))": "128512",
 		// UNIQUE
 		"TEXTJOIN(\",\",TRUE,UNIQUE(D2:D9))":               "Jan,Feb",
 		"TEXTJOIN(\",\",TRUE,UNIQUE(D2:D9, FALSE, FALSE))": "Jan,Feb",
@@ -3522,9 +3533,12 @@ func TestCalcCellValue(t *testing.T) {
 		// GAMMA
 		"GAMMA()":       {"#VALUE!", "GAMMA requires 1 numeric argument"},
 		"GAMMA(F1)":     {"#VALUE!", "GAMMA requires 1 numeric argument"},
-		"GAMMA(0)":      {"#N/A", "#N/A"},
-		"GAMMA(\"0\")":  {"#N/A", "#N/A"},
-		"GAMMA(INT(0))": {"#N/A", "#N/A"},
+		"GAMMA(0)":      {"#NUM!", "#NUM!"},
+		"GAMMA(\"0\")":  {"#NUM!", "#NUM!"},
+		"GAMMA(INT(0))": {"#NUM!", "#NUM!"},
+		"GAMMA(-1)":     {"#NUM!", "#NUM!"},
+		"GAMMA(-2)":     {"#NUM!", "#NUM!"},
+		"GAMMA(172)":    {"#NUM!", "#NUM!"},
 		// GAMMA.DIST
 		"GAMMA.DIST()":               {"#VALUE!", "GAMMA.DIST requires 4 arguments"},
 		"GAMMA.DIST(\"\",3,2,FALSE)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
@@ -3742,14 +3756,17 @@ func TestCalcCellValue(t *testing.T) {
 		"NEGBINOMDIST(6,12,-1)":     {"#NUM!", "#NUM!"},
 		"NEGBINOMDIST(6,12,2)":      {"#NUM!", "#NUM!"},
 		// NORM.DIST
-		"NORM.DIST()": {"#VALUE!", "NORM.DIST requires 4 arguments"},
+		"NORM.DIST()":           {"#VALUE!", "NORM.DIST requires 4 arguments"},
+		"NORM.DIST(1,0,0,TRUE)": {"#NUM!", "#NUM!"},
 		// NORMDIST
 		"NORMDIST()":               {"#VALUE!", "NORMDIST requires 4 arguments"},
 		"NORMDIST(\"\",0,0,FALSE)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"NORMDIST(0,\"\",0,FALSE)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"NORMDIST(0,0,\"\",FALSE)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"NORMDIST(0,0,0,\"\")":     {"#VALUE!", "strconv.ParseBool: parsing \"\": invalid syntax"},
-		"NORMDIST(0,0,-1,TRUE)":    {"#N/A", "#N/A"},
+		"NORMDIST(0,0,-1,TRUE)":    {"#NUM!", "#NUM!"},
+		"NORMDIST(1,0,0,TRUE)":     {"#NUM!", "#NUM!"},
+		"NORMDIST(1,0,0,FALSE)":    {"#NUM!", "#NUM!"},
 		// NORM.INV
 		"NORM.INV()": {"#VALUE!", "NORM.INV requires 3 arguments"},
 		// NORMINV
@@ -4414,10 +4431,12 @@ func TestCalcCellValue(t *testing.T) {
 		"TRIM()":    {"#VALUE!", "TRIM requires 1 argument"},
 		"TRIM(1,2)": {"#VALUE!", "TRIM requires 1 argument"},
 		// UNICHAR
-		"UNICHAR()":      {"#VALUE!", "UNICHAR requires 1 argument"},
-		"UNICHAR(\"\")":  {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
-		"UNICHAR(55296)": {"#VALUE!", "#VALUE!"},
-		"UNICHAR(0)":     {"#VALUE!", "#VALUE!"},
+		"UNICHAR()":        {"#VALUE!", "UNICHAR requires 1 argument"},
+		"UNICHAR(\"\")":    {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
+		"UNICHAR(55296)":   {"#N/A", "#N/A"},
+		"UNICHAR(57343)":   {"#N/A", "#N/A"},
+		"UNICHAR(1114112)": {"#VALUE!", "#VALUE!"},
+		"UNICHAR(0)":       {"#VALUE!", "#VALUE!"},
 		// UNICODE
 		"UNICODE()":     {"#VALUE!", "UNICODE requires 1 argument"},
 		"UNICODE(\"\")": {"#VALUE!", "#VALUE!"},
