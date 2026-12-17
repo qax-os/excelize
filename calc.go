@@ -7807,10 +7807,39 @@ func getLogGamma(fZ float64) float64 {
 	return getLogGammaHelper(fZ+2) - math.Log(fZ+1) - math.Log(fZ)
 }
 
+// getGammaFactor returns x^a * exp(-x) / Gamma(a), avoiding catastrophic
+// cancellation in a*ln(x) - x - ln(Gamma(a)) for large a.
+func getGammaFactor(fA, fX float64) float64 {
+	if fA < 10 {
+		return math.Exp(math.FMA(fA, math.Log(fX), -fX) - getLogGamma(fA))
+	}
+	t := (fX - fA) / fA
+	var lnPow float64
+	if math.Abs(t) <= 0.5 {
+		u := (fX - fA) / (fX + fA)
+		u2 := u * u
+		s, term := 0.0, u*u2
+		for k := 3.0; ; k += 2 {
+			add := term / k
+			s += add
+			if math.Abs(add) <= math.Abs(s)*1e-17 {
+				break
+			}
+			term *= u2
+		}
+		lnPow = fA * (-t*t/(2+t) + 2*s)
+	} else {
+		lnPow = fA * (math.Log(fX/fA) - t)
+	}
+	invA := 1 / fA
+	invA2 := invA * invA
+	stirling := invA * (1.0/12.0 - invA2*(1.0/360.0-invA2*(1.0/1260.0-invA2*(1.0/1680.0-invA2*(1.0/1188.0-invA2*(691.0/360360.0-invA2/156.0))))))
+	return math.Sqrt(fA/(2*math.Pi)) * math.Exp(lnPow-stirling)
+}
+
 // getLowRegIGamma returns lower regularized incomplete gamma function.
 func getLowRegIGamma(fA, fX float64) float64 {
-	lnFactor := math.FMA(fA, math.Log(fX), -fX) - getLogGamma(fA)
-	factor := math.Exp(lnFactor)
+	factor := getGammaFactor(fA, fX)
 	if fX > fA+1 {
 		return 1 - factor*getGammaContFraction(fA, fX)
 	}
@@ -7819,8 +7848,7 @@ func getLowRegIGamma(fA, fX float64) float64 {
 
 // getUpRegIGamma returns upper regularized incomplete gamma function.
 func getUpRegIGamma(fA, fX float64) float64 {
-	lnFactor := math.FMA(fA, math.Log(fX), -fX) - getLogGamma(fA)
-	factor := math.Exp(lnFactor)
+	factor := getGammaFactor(fA, fX)
 	if fX > fA+1 {
 		return factor * getGammaContFraction(fA, fX)
 	}
@@ -7853,7 +7881,7 @@ func getChiSqDistCDF(fX, fDF float64) float64 {
 // Chi-Square distribution.
 func getChiSqDistPDF(fX, fDF float64) float64 {
 	if fDF*fX > 1391000 {
-		return math.Exp((0.5*fDF-1)*math.Log(fX*0.5) - 0.5*fX - math.Log(2) - getLogGamma(0.5*fDF))
+		return getGammaFactor(0.5*fDF, 0.5*fX) / fX
 	}
 	var fCount, fValue float64
 	if math.Mod(fDF, 2) < 0.5 {
@@ -7998,8 +8026,7 @@ func inverseQuadraticInterpolation(iterator calcInverseIterator, fAx, fAy, fBx, 
 func calcIterateInverse(iterator calcInverseIterator, fAx, fBx float64) float64 {
 	fAy, fBy := iterator.callBack(fAx), iterator.callBack(fBx)
 	var fTemp float64
-	var nCount int
-	for nCount = 0; nCount < 1000 && !hasChangeOfSign(fAy, fBy); nCount++ {
+	for nCount := 0; nCount < 1000 && fAy != 0 && fBy != 0 && !hasChangeOfSign(fAy, fBy); nCount++ {
 		if math.Abs(fAy) <= math.Abs(fBy) {
 			fTemp = fAx
 			fAx += 2 * (fAx - fBx)
@@ -8017,8 +8044,11 @@ func calcIterateInverse(iterator calcInverseIterator, fAx, fBx float64) float64 
 			fBy = iterator.callBack(fBx)
 		}
 	}
-	if fAy == 0 || fBy == 0 {
-		return 0
+	if fAy == 0 {
+		return fAx
+	}
+	if fBy == 0 {
+		return fBx
 	}
 	return inverseQuadraticInterpolation(iterator, fAx, fAy, fBx, fBy)
 }
