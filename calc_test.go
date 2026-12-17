@@ -1019,6 +1019,9 @@ func TestCalcCellValue(t *testing.T) {
 		"TRUNC(1E+300)":                "1E+300",
 		"TRUNC(123456789012345678,-3)": "1.23456789012345E+17",
 		"TRUNC(1.5,20)":                "1.5",
+		"TRUNC(1.5,500)":               "1.5",
+		"TRUNC(1.5,-500)":              "0",
+		"TRUNC(0)":                     "0",
 		"TRUNC(0.5)":                   "0",
 		"TRUNC(5,-5)":                  "0",
 		// Statistical Functions

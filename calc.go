@@ -6568,7 +6568,6 @@ func truncDecimal(number, digits float64) float64 {
 	if mantissa[0] == '-' {
 		sign, mantissa = "-", mantissa[1:]
 	}
-	// significant digits, the first of them in front of the decimal point
 	sig := strings.Replace(mantissa, ".", "", 1)
 	keep := exp + 1 + int(digits)
 	if keep <= 0 {
