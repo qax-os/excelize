@@ -499,11 +499,12 @@ func (f *File) sharedStringsLoader() (err error) {
 	defer f.mu.Unlock()
 	if path, ok := f.tempFiles.Load(defaultXMLPathSharedStrings); ok {
 		f.Pkg.Store(defaultXMLPathSharedStrings, f.readBytes(defaultXMLPathSharedStrings))
+		f.SharedStrings = nil
 		f.tempFiles.Delete(defaultXMLPathSharedStrings)
-		if err = os.Remove(path.(string)); err != nil {
+
+		if err = os.Remove(path.(tempPart).path); err != nil {
 			return
 		}
-		f.SharedStrings = nil
 	}
 	if f.sharedStringTemp != nil {
 		if err := f.sharedStringTemp.Close(); err != nil {

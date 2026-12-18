@@ -401,7 +401,7 @@ func (f *File) getFromStringItem(index int) (string, error) {
 	}
 	f.sharedStringItem = [][]uint{}
 	f.sharedStringTemp, _ = os.CreateTemp(f.options.TmpDir, "excelize-")
-	f.tempFiles.Store(defaultTempFileSST, f.sharedStringTemp.Name())
+	f.tempFiles.Store(defaultTempFileSST, tempPart{path: f.sharedStringTemp.Name()})
 	var (
 		inElement string
 		i, offset uint
