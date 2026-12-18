@@ -40,10 +40,7 @@ func TestCellNamespaceDeclarations(t *testing.T) {
 	f := NewFile()
 	defer func() { assert.NoError(t, f.Close()) }()
 	f.Sheet.Delete("xl/worksheets/sheet1.xml")
-	f.Pkg.Store("xl/worksheets/sheet1.xml", fmt.Appendf(nil, `<worksheet xmlns="%s"><sheetData><row r="1">
-        <c r="A1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><v>42</v></c>
-        <c xmlns:r="urn:example" r="B1" t="inlineStr" xmlns:s="urn:styles"><is><t>hello</t></is></c>
-    </row></sheetData></worksheet>`, NameSpaceSpreadSheet.Value))
+	f.Pkg.Store("xl/worksheets/sheet1.xml", fmt.Appendf(nil, `<worksheet xmlns="%s"><sheetData><row r="1"><c r="A1" xmlns:r="%s"><v>42</v></c><c xmlns:r="%s" r="B1" t="inlineStr"><is><t>hello</t></is></c></row></sheetData></worksheet>`, NameSpaceSpreadSheet.Value, SourceRelationship.Value, SourceRelationship.Value))
 
 	rows, err := f.GetRows("Sheet1")
 	assert.NoError(t, err)

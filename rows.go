@@ -262,9 +262,11 @@ func (rows *Rows) rowXMLHandler(rowIterator *rowXMLIterator, xmlElement *xml.Sta
 // cell attributes with the same local name during worksheet decoding.
 func (cell *xlsxC) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	type plainCell xlsxC
-	start.Attr = slices.DeleteFunc(start.Attr, func(attr xml.Attr) bool {
-		return attr.Name.Space == "xmlns"
-	})
+	if slices.ContainsFunc(start.Attr, func(a xml.Attr) bool { return a.Name.Space == "xmlns" }) {
+		start.Attr = slices.DeleteFunc(slices.Clone(start.Attr), func(a xml.Attr) bool {
+			return a.Name.Space == "xmlns"
+		})
+	}
 	return d.DecodeElement((*plainCell)(cell), &start)
 }
 
