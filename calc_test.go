@@ -743,7 +743,7 @@ func TestCalcCellValue(t *testing.T) {
 		"PRODUCT(3,6)":                       "18",
 		"PRODUCT(\"3\",\"6\")":               "18",
 		"PRODUCT(PRODUCT(1),3,6)":            "18",
-		"PRODUCT(C1:C2)":                     "1",
+		"PRODUCT(C2:C3)":                     "0",
 		"PRODUCT(Sheet1!A1:Sheet1!A1:A2,A2)": "4",
 		// QUOTIENT
 		"QUOTIENT(5,2)":             "2",
@@ -5545,6 +5545,30 @@ func TestCalcBoolean(t *testing.T) {
 	for formula, expected := range formulaList {
 		assert.NoError(t, f.SetCellFormula("Sheet1", "B10", formula))
 		result, err := f.CalcCellValue("Sheet1", "B10")
+		assert.NoError(t, err, formula)
+		assert.Equal(t, expected, result, formula)
+	}
+}
+
+func TestCalcPRODUCT(t *testing.T) {
+	f := prepareCalcData([][]interface{}{{2, "5", false, 0}})
+	formulaList := map[string]string{
+		"PRODUCT(B1)":              "0",
+		"PRODUCT(C1)":              "0",
+		"PRODUCT(A1,B1)":           "2",
+		"PRODUCT(A1,C1)":           "2",
+		"PRODUCT(A1,B1,C1)":        "2",
+		"PRODUCT(A1:B1)":           "2",
+		"PRODUCT(A1:C1)":           "2",
+		"PRODUCT(A1:D1)":           "0",
+		"PRODUCT({2,\"5\",FALSE})": "2",
+		"PRODUCT(2,\"5\")":         "10",
+		"PRODUCT(2,\"5\",FALSE)":   "0",
+		"SUMPRODUCT(A1,C1)":        "0",
+	}
+	for formula, expected := range formulaList {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "E1", formula))
+		result, err := f.CalcCellValue("Sheet1", "E1")
 		assert.NoError(t, err, formula)
 		assert.Equal(t, expected, result, formula)
 	}
