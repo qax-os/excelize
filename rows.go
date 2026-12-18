@@ -17,6 +17,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -257,9 +258,24 @@ func (rows *Rows) rowXMLHandler(rowIterator *rowXMLIterator, xmlElement *xml.Sta
 	}
 }
 
+// UnmarshalXML keeps namespace declarations such as xmlns:r from overwriting
+// cell attributes with the same local name during worksheet decoding.
+func (cell *xlsxC) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	type plainCell xlsxC
+	if slices.ContainsFunc(start.Attr, func(a xml.Attr) bool { return a.Name.Space == "xmlns" }) {
+		start.Attr = slices.DeleteFunc(slices.Clone(start.Attr), func(a xml.Attr) bool {
+			return a.Name.Space == "xmlns"
+		})
+	}
+	return d.DecodeElement((*plainCell)(cell), &start)
+}
+
 // cellXMLAttrHandler parse the cell XML element attributes of the worksheet.
 func (cell *xlsxC) cellXMLAttrHandler(start *xml.StartElement) error {
 	for _, attr := range start.Attr {
+		if attr.Name.Space == "xmlns" {
+			continue
+		}
 		switch attr.Name.Local {
 		case "r":
 			cell.R = attr.Value
