@@ -33,6 +33,7 @@ type File struct {
 	checked          sync.Map
 	formulaChecked   bool
 	zip64Entries     []string
+	zipSizeHint      int64
 	options          *Options
 	sharedStringItem [][]uint
 	sharedStringsMap map[string]int
@@ -137,7 +138,8 @@ func OpenFile(filename string, opts ...Options) (*File, error) {
 		return nil, err
 	}
 	fi, _ := file.Stat()
-	f, err := openReaderAt(file, fi.Size(), opts...)
+
+	f, err := openReaderAt(file, fi.Size(), false, opts...)
 	if err != nil {
 		if closeErr := file.Close(); closeErr != nil {
 			return f, closeErr
@@ -190,12 +192,21 @@ func OpenReader(r io.Reader, opts ...Options) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openReaderAt(bytes.NewReader(b), int64(len(b)), opts...)
+
+	return openReaderAt(bytes.NewReader(b), int64(len(b)), false, opts...)
+}
+
+// OpenBytes opens an XLSX workbook from a byte slice without copying the input
+// ZIP. It reports errors reading individual entries, including CRC mismatches.
+// The caller may reuse data after OpenBytes returns. Close any non-nil File,
+// even if OpenBytes also returns an error.
+func OpenBytes(data []byte, opts ...Options) (*File, error) {
+	return openReaderAt(bytes.NewReader(data), int64(len(data)), true, opts...)
 }
 
 // openReaderAt read data stream from io.ReaderAt and return a populated
 // spreadsheet file.
-func openReaderAt(r io.ReaderAt, size int64, opts ...Options) (*File, error) {
+func openReaderAt(r io.ReaderAt, size int64, strict bool, opts ...Options) (*File, error) {
 	f := newFile()
 	f.options = f.getOptions(opts...)
 	if err := f.checkOpenReaderOptions(); err != nil {
@@ -220,9 +231,18 @@ func openReaderAt(r io.ReaderAt, size int64, opts ...Options) (*File, error) {
 		}
 		return nil, err
 	}
-	file, sheetCount, err := f.ReadZipReader(zr)
+
+	file, sheetCount, err := f.readZipReader(zr, strict)
 	if err != nil {
+		_ = f.Close()
 		return nil, err
+	}
+	// Bound the output estimate by the input length. Stored entries can
+	// shrink dramatically when compressed on save.
+	for _, part := range zr.File {
+		if part.CompressedSize64 < part.UncompressedSize64 && part.CompressedSize64 <= uint64(size-f.zipSizeHint) {
+			f.zipSizeHint += int64(part.CompressedSize64)
+		}
 	}
 	f.SheetCount = sheetCount
 	for k, v := range file {

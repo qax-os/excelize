@@ -614,7 +614,7 @@ func TestGetValueFrom(t *testing.T) {
 	assert.Equal(t, newInvalidSharedStringIndex(-1), err)
 	assert.Empty(t, value)
 
-	f.tempFiles.Store(defaultXMLPathSharedStrings, "")
+	f.tempFiles.Store(defaultXMLPathSharedStrings, tempPart{})
 	f.sharedStringTemp, err = os.CreateTemp(os.TempDir(), "excelize-")
 	assert.NoError(t, err)
 	c = xlsxC{T: "s", V: "-1"}
@@ -1247,7 +1247,7 @@ func TestSharedStringsError(t *testing.T) {
 	assert.NoError(t, err)
 	tempFile, ok := f.tempFiles.Load(defaultXMLPathSharedStrings)
 	assert.True(t, ok)
-	f.tempFiles.Store(defaultXMLPathSharedStrings, "")
+	f.tempFiles.Store(defaultXMLPathSharedStrings, tempPart{})
 	value, err := f.getFromStringItem(1)
 	assert.Equal(t, newInvalidSharedStringIndex(1), err)
 	assert.Empty(t, value)
@@ -1257,12 +1257,12 @@ func TestSharedStringsError(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "0", value)
 	// Cleanup undelete temporary files
-	assert.NoError(t, os.Remove(tempFile.(string)))
+	assert.NoError(t, os.Remove(tempFile.(tempPart).path))
 	// Test reload the file error on set cell value and rich text. The error message was different between macOS and Windows
 	err = f.SetCellValue("Sheet1", "A19", "A19")
 	assert.Error(t, err)
 
-	f.tempFiles.Store(defaultXMLPathSharedStrings, "")
+	f.tempFiles.Store(defaultXMLPathSharedStrings, tempPart{})
 	err = f.SetCellRichText("Sheet1", "A19", []RichTextRun{})
 	assert.Error(t, err)
 	assert.NoError(t, f.Close())
@@ -1292,7 +1292,7 @@ func TestSharedStringsError(t *testing.T) {
 	assert.Error(t, f.Close())
 	// Cleanup undelete temporary files
 	f.tempFiles.Range(func(k, v interface{}) bool {
-		return assert.NoError(t, os.Remove(v.(string)))
+		return assert.NoError(t, os.Remove(v.(tempPart).path))
 	})
 
 	f, err = OpenFile(filepath.Join("test", "Book1.xlsx"), Options{UnzipXMLSizeLimit: 128})
@@ -1315,7 +1315,7 @@ func TestSharedStringsError(t *testing.T) {
 	assert.Error(t, f.Close())
 	// Cleanup undelete temporary files
 	f.tempFiles.Range(func(k, v interface{}) bool {
-		return assert.NoError(t, os.Remove(v.(string)))
+		return assert.NoError(t, os.Remove(v.(tempPart).path))
 	})
 }
 
