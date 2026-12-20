@@ -5627,10 +5627,11 @@ func (nf *numberFormat) trimZeroIntPart(text string) string {
 // dateTimeHandler handling data and time number format expression for a
 // positive numeric.
 func (nf *numberFormat) dateTimeHandler() string {
-	nf.t, nf.hours, nf.seconds = timeFromExcelTime(nf.number, nf.date1904), false, false
-	if !nf.useMillisecond {
-		nf.t = nf.t.Add(time.Duration(math.Round(float64(nf.t.Nanosecond())/1e9)) * time.Second)
-	}
+	nf.hours, nf.seconds = false, false
+	days := math.Floor(nf.number)
+	clock := time.Duration(nanosInADay * (nf.number - days)).Round(nf.secondsPrecision())
+	nf.t = timeFromExcelTime(days, nf.date1904).Add(clock)
+	nf.number = days + float64(clock)/nanosInADay
 	for i, token := range nf.section[nf.sectionIdx].Items {
 		if token.TType == nfp.TokenTypeCurrencyLanguage {
 			if changeNumFmtCode, err := nf.currencyLanguageHandler(token); err != nil || changeNumFmtCode {
@@ -5663,6 +5664,18 @@ func (nf *numberFormat) dateTimeHandler() string {
 		}
 	}
 	return nf.printSwitchArgument(nf.result)
+}
+
+// secondsPrecision returns the smallest unit of time which the number format
+// expression displays.
+func (nf *numberFormat) secondsPrecision() time.Duration {
+	precision := time.Second
+	for _, token := range nf.section[nf.sectionIdx].Items {
+		if token.TType == nfp.TokenTypeZeroPlaceHolder {
+			precision = time.Second / time.Duration(math.Pow10(min(len(token.TValue), 3)))
+		}
+	}
+	return precision
 }
 
 // alignmentHandler will be handling alignment token for each number format
@@ -7513,10 +7526,10 @@ func localMonthsNameZulu(t time.Time, abbr int) string {
 // localMonthsName return months name by supported language ID.
 func (nf *numberFormat) localMonthsName(abbr int) string {
 	t := nf.t
-	if nf.number < 1 {
+	if !nf.date1904 && nf.number < 1 {
 		t = timeFromExcelTime(nf.number+2, nf.date1904)
 	}
-	if 1 <= nf.number && nf.number < 60 {
+	if !nf.date1904 && 1 <= nf.number && nf.number < 60 {
 		t = timeFromExcelTime(nf.number+1, nf.date1904)
 	}
 	if languageInfo, ok := getSupportedLanguageInfo(nf.localCode); ok {
@@ -7545,41 +7558,51 @@ func (nf *numberFormat) dateTimesHandler(i int, token nfp.Token) {
 		nf.dateAmPmHandler(i, token)
 		return
 	}
-	if strings.Contains(strings.ToUpper(token.TValue), "M") {
-		m := int(nf.t.Month())
-		if nf.number < 2 {
-			m = 1
-		}
-		if 60 <= nf.number && nf.number < 61 {
-			m = 2
-		}
-		l := len(token.TValue)
-		if l == 1 && nf.isMonthToken(i) {
-			nf.result += strconv.Itoa(int(m))
-			return
-		}
-		if l == 2 && nf.isMonthToken(i) {
-			nf.result += fmt.Sprintf("%02d", int(m))
-			return
-		}
-		if l == 3 {
-			nf.result += nf.localMonthsName(3)
-			return
-		}
-		if l == 4 || l > 5 {
-			nf.result += nf.localMonthsName(4)
-			return
-		}
-		if l == 5 {
-			nf.result += nf.localMonthsName(5)
-			return
-		}
+	if nf.monthsHandler(i, token) {
+		return
 	}
 	nf.yearsHandler(token)
 	nf.daysHandler(token)
 	nf.hoursHandler(i, token)
 	nf.minutesHandler(token)
 	nf.secondsHandler(token)
+}
+
+// monthsHandler will be handling months in the date and times types tokens for
+// a number format expression, and reports whether the token has been handled.
+func (nf *numberFormat) monthsHandler(i int, token nfp.Token) bool {
+	if !strings.Contains(strings.ToUpper(token.TValue), "M") {
+		return false
+	}
+	m := int(nf.t.Month())
+	if !nf.date1904 && nf.number < 2 {
+		m = 1
+	}
+	if !nf.date1904 && 60 <= nf.number && nf.number < 61 {
+		m = 2
+	}
+	l := len(token.TValue)
+	if l == 1 && nf.isMonthToken(i) {
+		nf.result += strconv.Itoa(int(m))
+		return true
+	}
+	if l == 2 && nf.isMonthToken(i) {
+		nf.result += fmt.Sprintf("%02d", int(m))
+		return true
+	}
+	if l == 3 {
+		nf.result += nf.localMonthsName(3)
+		return true
+	}
+	if l == 4 || l > 5 {
+		nf.result += nf.localMonthsName(4)
+		return true
+	}
+	if l == 5 {
+		nf.result += nf.localMonthsName(5)
+		return true
+	}
+	return false
 }
 
 // eraYear convert time to the Japanese era years.
@@ -7672,7 +7695,7 @@ func (nf *numberFormat) republicOfChinaYearHandler(token nfp.Token, langInfo lan
 func (nf *numberFormat) yearsHandler(token nfp.Token) {
 	langInfo, _ := getSupportedLanguageInfo(nf.localCode)
 	year := nf.t.Year()
-	if nf.number < 2 {
+	if !nf.date1904 && nf.number < 2 {
 		year = 1900
 	}
 	if strings.Contains(strings.ToUpper(token.TValue), "Y") {
@@ -7702,6 +7725,22 @@ func (nf *numberFormat) yearsHandler(token nfp.Token) {
 	}
 }
 
+// excelDay returns the day of the month to display, taking into account the
+// special dates in the Excel 1900 date system.
+func (nf *numberFormat) excelDay() int {
+	d := nf.t.Day()
+	if !nf.date1904 && nf.number < 1 {
+		d = 0
+	}
+	if !nf.date1904 && 1 <= nf.number && nf.number < 60 {
+		d = timeFromExcelTime(nf.number+1, nf.date1904).Day()
+	}
+	if !nf.date1904 && 60 <= nf.number && nf.number < 61 {
+		d = 29
+	}
+	return d
+}
+
 // daysHandler will be handling days in the date and times types tokens for a
 // number format expression.
 func (nf *numberFormat) daysHandler(token nfp.Token) {
@@ -7724,16 +7763,7 @@ func (nf *numberFormat) daysHandler(token nfp.Token) {
 		return
 	}
 	if strings.Contains(strings.ToUpper(token.TValue), "D") {
-		d := nf.t.Day()
-		if nf.number < 1 {
-			d = 0
-		}
-		if 1 <= nf.number && nf.number < 60 {
-			d = timeFromExcelTime(nf.number+1, nf.date1904).Day()
-		}
-		if 60 <= nf.number && nf.number < 61 {
-			d = 29
-		}
+		d := nf.excelDay()
 		switch l {
 		case 1:
 			nf.result += strconv.Itoa(d)
@@ -7810,22 +7840,29 @@ func (nf *numberFormat) secondsHandler(token nfp.Token) {
 }
 
 // elapsedDateTimesHandler will be handling elapsed date and times types tokens
-// for a number format expression.
+// for a number format expression. The number of placeholder letters in the
+// token sets the minimum number of digits, so a value is padded with leading
+// zeros to that width (for example, 5 elapsed minutes with the "[mm]" code
+// displays as "05", the same zero padding Excel applies to the "mm" code).
 func (nf *numberFormat) elapsedDateTimesHandler(token nfp.Token) {
 	epoch := excel1900Epoc
 	if nf.date1904 {
 		epoch = excel1904Epoc
 	}
-	if strings.Contains(strings.ToUpper(token.TValue), "H") {
-		nf.result += fmt.Sprintf("%.f", math.Floor(nf.t.Sub(epoch).Hours()))
+	tValue := strings.ToUpper(token.TValue)
+	elapsed := func(unit string, value float64) string {
+		return fmt.Sprintf("%0*.f", strings.Count(tValue, unit), math.Floor(value))
+	}
+	if strings.Contains(tValue, "H") {
+		nf.result += elapsed("H", nf.t.Sub(epoch).Hours())
 		return
 	}
-	if strings.Contains(strings.ToUpper(token.TValue), "M") {
-		nf.result += fmt.Sprintf("%.f", math.Floor(nf.t.Sub(epoch).Minutes()))
+	if strings.Contains(tValue, "M") {
+		nf.result += elapsed("M", nf.t.Sub(epoch).Minutes())
 		return
 	}
-	if strings.Contains(strings.ToUpper(token.TValue), "S") {
-		nf.result += fmt.Sprintf("%.f", math.Floor(nf.t.Sub(epoch).Seconds()))
+	if strings.Contains(tValue, "S") {
+		nf.result += elapsed("S", nf.t.Sub(epoch).Seconds())
 		return
 	}
 }
@@ -7836,8 +7873,7 @@ func (nf *numberFormat) hoursNext(i int) int {
 	for idx := i + 1; idx < len(tokens); idx++ {
 		if tokens[idx].TType == nfp.TokenTypeDateTimes {
 			if strings.Contains(strings.ToUpper(tokens[idx].TValue), "H") {
-				t := timeFromExcelTime(nf.number, false)
-				return t.Hour()
+				return nf.t.Hour()
 			}
 		}
 	}
