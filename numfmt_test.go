@@ -4377,15 +4377,20 @@ func TestNumFmt(t *testing.T) {
 	}
 	// Test format number with the 1904 date system
 	for _, item := range [][]string{
-		{"0", "yyyy-mm-dd", "1904-01-01"},
+		{"0.25", "[ss]", "21600"},
+		{"0.5", "[h]", "12"},
+		{"0.5", "[mm]:ss", "720:00"},
 		{"0.5", "yyyy-mm-dd hh:mm", "1904-01-01 12:00"},
-		{"1", "yyyy-mm-dd", "1904-01-02"},
+		{"0", "yyyy-mm-dd", "1904-01-01"},
+		{"1.5", "[h]:mm:ss", "36:00:00"},
 		{"1", "mmmm d", "January 2"},
-		{"32", "yyyy-mm-dd", "1904-02-02"},
+		{"1", "yyyy-mm-dd", "1904-01-02"},
+		{"100.5", "[h]:mm:ss", "2412:00:00"},
 		{"32", "mmm d", "Feb 2"},
+		{"32", "yyyy-mm-dd", "1904-02-02"},
 		{"59", "yyyy-mm-dd", "1904-02-29"},
-		{"60", "yyyy-mm-dd", "1904-03-01"},
 		{"60", "mmm d", "Mar 1"},
+		{"60", "yyyy-mm-dd", "1904-03-01"},
 	} {
 		result := format(item[0], item[1], true, CellTypeNumber, nil)
 		assert.Equal(t, item[2], result, item)

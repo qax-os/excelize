@@ -7845,20 +7845,24 @@ func (nf *numberFormat) secondsHandler(token nfp.Token) {
 // zeros to that width (for example, 5 elapsed minutes with the "[mm]" code
 // displays as "05", the same zero padding Excel applies to the "mm" code).
 func (nf *numberFormat) elapsedDateTimesHandler(token nfp.Token) {
+	epoch := excel1900Epoc
+	if nf.date1904 {
+		epoch = excel1904Epoc
+	}
 	tValue := strings.ToUpper(token.TValue)
 	elapsed := func(unit string, value float64) string {
 		return fmt.Sprintf("%0*.f", strings.Count(tValue, unit), math.Floor(value))
 	}
 	if strings.Contains(tValue, "H") {
-		nf.result += elapsed("H", nf.t.Sub(excel1900Epoc).Hours())
+		nf.result += elapsed("H", nf.t.Sub(epoch).Hours())
 		return
 	}
 	if strings.Contains(tValue, "M") {
-		nf.result += elapsed("M", nf.t.Sub(excel1900Epoc).Minutes())
+		nf.result += elapsed("M", nf.t.Sub(epoch).Minutes())
 		return
 	}
 	if strings.Contains(tValue, "S") {
-		nf.result += elapsed("S", nf.t.Sub(excel1900Epoc).Seconds())
+		nf.result += elapsed("S", nf.t.Sub(epoch).Seconds())
 		return
 	}
 }
