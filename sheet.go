@@ -1825,11 +1825,14 @@ func (f *File) SetDefinedName(definedName *DefinedName) error {
 	}
 	if wb.DefinedNames != nil {
 		for _, dn := range wb.DefinedNames.DefinedName {
+			if dn.Name != definedName.Name {
+				continue
+			}
 			var scope string
 			if dn.LocalSheetID != nil {
 				scope = f.GetSheetName(*dn.LocalSheetID)
 			}
-			if scope == definedName.Scope && dn.Name == definedName.Name {
+			if scope == definedName.Scope {
 				return ErrDefinedNameDuplicate
 			}
 		}

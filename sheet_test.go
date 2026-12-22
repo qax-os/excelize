@@ -347,6 +347,12 @@ func TestDefinedName(t *testing.T) {
 		RefersTo: "Sheet1!$A$2:$D$5",
 		Comment:  "defined name comment",
 	}), ErrDefinedNameDuplicate.Error())
+	// Test set duplicate defined name in the worksheet scope
+	assert.EqualError(t, f.SetDefinedName(&DefinedName{
+		Name:     "Amount.",
+		RefersTo: "Sheet1!$A$2:$D$5",
+		Scope:    "Sheet1",
+	}), ErrDefinedNameDuplicate.Error())
 	assert.EqualError(t, f.DeleteDefinedName(&DefinedName{
 		Name: "No Exist Defined Name",
 	}), ErrDefinedNameScope.Error())
