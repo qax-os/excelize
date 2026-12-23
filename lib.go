@@ -369,6 +369,9 @@ func coordinatesToRangeRef(coordinates []int, abs ...bool) (string, error) {
 // getDefinedNameRefTo convert defined name to reference range.
 func (f *File) getDefinedNameRefTo(definedNameName, currentSheet string) (refTo string) {
 	var workbookRefTo, worksheetRefTo string
+	if name, ok := strings.CutPrefix(definedNameName, "[0]!"); ok {
+		definedNameName, currentSheet = name, "Workbook"
+	}
 	for _, definedName := range f.GetDefinedName() {
 		if definedName.Name == definedNameName {
 			// worksheet scope takes precedence over scope workbook when both definedNames exist
