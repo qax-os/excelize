@@ -2995,7 +2995,6 @@ func TestCalcCellValue(t *testing.T) {
 		"ATAN2(0,0)":     {"#DIV/0!", "#DIV/0!"},
 		"ATAN2(\"X\",0)": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		"ATAN2(0,\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
-		"ATAN2(0,0)":     {"#DIV/0!", "#DIV/0!"},
 		// BASE
 		"BASE()":                 {"#VALUE!", "BASE requires at least 2 arguments"},
 		"BASE(1,2,3,4)":          {"#VALUE!", "BASE allows at most 3 arguments"},
@@ -5228,6 +5227,24 @@ func TestCalcWithDefinedName(t *testing.T) {
 	result, err = f.CalcCellValue("Sheet1", "D1")
 	assert.NoError(t, err)
 	assert.Equal(t, "YES", result, "IF(\"B1_as_string\"=defined_name1,\"YES\",\"NO\")")
+
+	for formula, expected := range map[string]string{
+		"[0]!defined_name1":                          "A1_as_string",
+		"[0]!defined_name2":                          "123",
+		"SUM([0]!defined_name2,1)":                   "124",
+		"CONCATENATE(\"<\",[0]!defined_name1,\">\")": "<A1_as_string>",
+	} {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "D1", formula))
+		result, err = f.CalcCellValue("Sheet1", "D1")
+		assert.NoError(t, err, formula)
+		assert.Equal(t, expected, result, formula)
+	}
+	assert.NoError(t, f.SetDefinedName(&DefinedName{Name: "defined_name3", RefersTo: "Sheet1!B1", Scope: "Sheet1"}))
+	for _, formula := range []string{"[0]!defined_name3", "[0]!defined_name4"} {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "D1", formula))
+		_, err = f.CalcCellValue("Sheet1", "D1")
+		assert.EqualError(t, err, formulaErrorNAME, formula)
+	}
 
 	t.Run("for_sheet_name_with_space", func(t *testing.T) {
 		f := NewFile()
