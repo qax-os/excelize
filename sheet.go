@@ -1828,11 +1828,8 @@ func (f *File) SetDefinedName(definedName *DefinedName) error {
 			if dn.Name != definedName.Name {
 				continue
 			}
-			var scope string
-			if dn.LocalSheetID != nil {
-				scope = f.GetSheetName(*dn.LocalSheetID)
-			}
-			if scope == definedName.Scope {
+			if (dn.LocalSheetID == nil && d.LocalSheetID == nil) ||
+				(dn.LocalSheetID != nil && d.LocalSheetID != nil && *dn.LocalSheetID == *d.LocalSheetID) {
 				return ErrDefinedNameDuplicate
 			}
 		}
