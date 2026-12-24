@@ -15736,25 +15736,26 @@ func matchPatternToRegExp(findText string, dbcs bool) (string, bool) {
 	if dbcs {
 		mark = "(?:(?:[\\x00-\\x0081])|(?:[\\xFF61-\\xFFA0])|(?:[\\xF8F1-\\xF8F4])|[0-9A-Za-z])"
 	}
-	for _, char := range findText {
-		if char == '?' {
+	for _, token := range wildcardTokenRE.FindAllString(findText, -1) {
+		if token == "?" {
 			wildCard = true
 			exp += mark
 			continue
 		}
-		if char == '*' {
+		if pattern, ok := wildcardPatternMap[token]; ok {
 			wildCard = true
-			exp += ".*"
+			exp += pattern
 			continue
 		}
-		exp += regexp.QuoteMeta(string(char))
+		exp += regexp.QuoteMeta(token)
 	}
 	return fmt.Sprintf("^%s", exp), wildCard
 }
 
 // matchPattern finds whether the text matches or satisfies the pattern string.
 // The pattern supports * and ? wildcards in the pattern string when wildcards
-// is true, as in SEARCH; FIND looks for them literally.
+// is true, as in SEARCH, where a tilde before *, ? or ~ makes it literal; FIND
+// looks for all of them literally.
 func matchPattern(findText, withinText string, dbcs, wildcards bool, startNum int) (int, bool) {
 	exp, wildCard := matchPatternToRegExp(findText, dbcs)
 	wildCard = wildCard && wildcards
@@ -15768,8 +15769,7 @@ func matchPattern(findText, withinText string, dbcs, wildcards bool, startNum in
 			if ok, _ := regexp.MatchString(exp, withinText[idx:]); ok {
 				break
 			}
-		}
-		if strings.Index(withinText[idx:], findText) == 0 {
+		} else if strings.HasPrefix(withinText[idx:], findText) {
 			break
 		}
 		offset++
@@ -15784,7 +15784,7 @@ func matchPattern(findText, withinText string, dbcs, wildcards bool, startNum in
 // of the text, as required by the wildcard match mode of the lookup
 // functions.
 func matchPatternWholeText(findText, withinText string) bool {
-	if !strings.ContainsAny(findText, "*?") {
+	if !strings.ContainsAny(findText, "*?~") {
 		return findText == withinText
 	}
 	exp, _ := matchPatternToRegExp(findText, false)
