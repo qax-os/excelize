@@ -277,6 +277,9 @@ type cellRange struct {
 type formulaCriteria struct {
 	Type      byte
 	Condition formulaArg
+	// SameType limits the criteria to the cells of the same type as the
+	// condition, so ">2" selects neither text nor logical values.
+	SameType bool
 }
 
 // ArgType is the type of formula argument type.
@@ -2120,6 +2123,7 @@ func formulaCriteriaParser(exp formulaArg) *formulaCriteria {
 				fc.Condition = newNumberFormulaArg(num)
 			}
 			fc.Type = formulaCriterias[i]
+			fc.SameType = fc.Type != criteriaEq && fc.Type != criteriaNe
 			return fc
 		}
 	}
@@ -2154,6 +2158,9 @@ func formulaCriteriaEval(val formulaArg, criteria *formulaCriteria) (result bool
 		criteriaLe: calcLe,
 		criteriaG:  calcG,
 		criteriaGe: calcGe,
+	}
+	if criteria.SameType && (val.Type != criteria.Condition.Type || val.Boolean) {
+		return
 	}
 	switch criteria.Type {
 	case criteriaEq, criteriaLe, criteriaGe, criteriaNe, criteriaL, criteriaG:

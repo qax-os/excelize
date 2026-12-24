@@ -7749,3 +7749,29 @@ func TestCalcINDIRECTSheetRef(t *testing.T) {
 		assert.Equal(t, "#REF!", result, formula)
 	}
 }
+
+func TestCalcCriteriaSameType(t *testing.T) {
+	f := prepareCalcData([][]interface{}{
+		{"score", 1}, {1, 2}, {3, 4}, {"n/a", 8}, {5, 16}, {true, 32}, {-2, 64},
+	})
+	for formula, expected := range map[string]string{
+		"COUNTIF(A1:A7,\">2\")":               "2",
+		"COUNTIF(A1:A7,\">=3\")":              "2",
+		"COUNTIF(A1:A7,\"<3\")":               "2",
+		"COUNTIF(A1:A7,\"<=5\")":              "4",
+		"COUNTIF(A1:A7,\">m\")":               "2",
+		"COUNTIF(A1:A7,\"<o\")":               "1",
+		"COUNTIFS(A1:A7,\">2\",B1:B7,\">4\")": "1",
+		"SUMIF(A1:A7,\">2\",B1:B7)":           "20",
+		"SUMIFS(B1:B7,A1:A7,\">2\")":          "20",
+		"AVERAGEIF(A1:A7,\">2\",B1:B7)":       "10",
+		"AVERAGEIFS(B1:B7,A1:A7,\">2\")":      "10",
+		"_xlfn.MAXIFS(B1:B7,A1:A7,\">-5\")":   "64",
+		"_xlfn.MINIFS(B1:B7,A1:A7,\">0\")":    "2",
+	} {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "D1", formula))
+		result, err := f.CalcCellValue("Sheet1", "D1")
+		assert.NoError(t, err, formula)
+		assert.Equal(t, expected, result, formula)
+	}
+}
