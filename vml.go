@@ -1279,7 +1279,8 @@ func (f *File) AddHeaderFooterImage(sheet string, opts *HeaderFooterImageOptions
 	style := fmt.Sprintf("position:absolute;margin-left:0;margin-top:0;width:%s;height:%s;z-index:1", opts.Width, opts.Height)
 	drawingVMLRels := "xl/drawings/_rels/vmlDrawing" + strconv.Itoa(vmlID) + ".vml.rels"
 
-	mediaStr := ".." + strings.TrimPrefix(f.addMedia(opts.File, ext), "xl")
+	media, _ := f.addMedia(opts.File, ext)
+	mediaStr := ".." + strings.TrimPrefix(media, "xl")
 	imageID := f.addRels(drawingVMLRels, SourceRelationshipImage, mediaStr, "")
 
 	shape := xlsxShape{
