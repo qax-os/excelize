@@ -347,6 +347,36 @@ func TestDefinedName(t *testing.T) {
 		RefersTo: "Sheet1!$A$2:$D$5",
 		Comment:  "defined name comment",
 	}), ErrDefinedNameDuplicate.Error())
+	// Test set duplicate defined name in the worksheet scope
+	assert.EqualError(t, f.SetDefinedName(&DefinedName{
+		Name:     "Amount.",
+		RefersTo: "Sheet1!$A$2:$D$5",
+		Scope:    "Sheet1",
+	}), ErrDefinedNameDuplicate.Error())
+	// Test set duplicate defined name with scope which resolved to the same sheet
+	for _, scopes := range [][]string{
+		{"Sheet1", "sheet1"},
+		{"", "Workbook"},
+		{"", "SheetN"},
+	} {
+		wb := NewFile()
+		assert.NoError(t, wb.SetDefinedName(&DefinedName{
+			Name: "Amount", RefersTo: "Sheet1!$A$1", Scope: scopes[0],
+		}))
+		assert.Equal(t, ErrDefinedNameDuplicate, wb.SetDefinedName(&DefinedName{
+			Name: "Amount", RefersTo: "Sheet1!$A$1", Scope: scopes[1],
+		}))
+	}
+	// Test set the same defined name in different scopes
+	wb := NewFile()
+	_, err := wb.NewSheet("Sheet2")
+	assert.NoError(t, err)
+	for _, scope := range []string{"", "Sheet1", "Sheet2"} {
+		assert.NoError(t, wb.SetDefinedName(&DefinedName{
+			Name: "Amount", RefersTo: "Sheet1!$A$1", Scope: scope,
+		}))
+	}
+	assert.Len(t, wb.GetDefinedName(), 3)
 	assert.EqualError(t, f.DeleteDefinedName(&DefinedName{
 		Name: "No Exist Defined Name",
 	}), ErrDefinedNameScope.Error())
