@@ -13828,11 +13828,12 @@ func (fn *formulaFuncs) TIME(argsList *list.List) formulaArg {
 	if h.Type != ArgNumber || m.Type != ArgNumber || s.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "TIME requires 3 number arguments")
 	}
-	t := (h.Number*3600 + m.Number*60 + s.Number) / 86400
-	if t < 0 {
+	seconds := h.Number*3600 + m.Number*60 + s.Number
+	if seconds < 0 {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(t)
+	// The result is a time of day, so whole days are dropped
+	return newNumberFormulaArg(math.Mod(seconds, 86400) / 86400)
 }
 
 // TIMEVALUE function converts a text representation of a time, into an Excel
