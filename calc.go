@@ -9974,13 +9974,13 @@ func (fn *formulaFuncs) FdotTEST(argsList *list.List) formulaArg {
 	collectMatrix := func(args []formulaArg) (n, accu float64) {
 		var p, sum float64
 		for _, arg := range args {
-			if num := arg.ToNumber(); num.Type == ArgNumber {
-				x := num.Number - p
+			if arg.Type == ArgNumber && !arg.Boolean {
+				x := arg.Number - p
 				y := x / (n + 1)
 				p += y
 				accu += n * x * y
 				n++
-				sum += num.Number
+				sum += arg.Number
 			}
 		}
 		return
@@ -11920,8 +11920,12 @@ func (fn *formulaFuncs) ZTEST(argsList *list.List) formulaArg {
 	if argsLen > 3 {
 		return newErrorFormulaArg(formulaErrorVALUE, "ZTEST accepts at most 3 arguments")
 	}
-	arrArg, arrArgs := argsList.Front().Value.(formulaArg), list.New()
-	arrArgs.PushBack(arrArg)
+	arrArgs := list.New()
+	for _, arg := range argsList.Front().Value.(formulaArg).ToList() {
+		if arg.Type == ArgNumber && !arg.Boolean {
+			arrArgs.PushBack(arg)
+		}
+	}
 	arr := fn.AVERAGE(arrArgs)
 	if arr.Type == ArgError {
 		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
@@ -11938,7 +11942,7 @@ func (fn *formulaFuncs) ZTEST(argsList *list.List) formulaArg {
 		sigma = fn.STDEV(arrArgs).ToNumber()
 	}
 	normsdistArg := list.New()
-	div := sigma.Number / math.Sqrt(float64(len(arrArg.ToList())))
+	div := sigma.Number / math.Sqrt(float64(arrArgs.Len()))
 	if div == 0 {
 		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
 	}
