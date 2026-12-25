@@ -1861,8 +1861,9 @@ func TestCalcCellValue(t *testing.T) {
 		"TIME(0,0,73)":              "0.000844907407407407",
 		"TIME(24,0,0)":              "0",
 		"TIME(27,0,0)":              "0.125",
+		"TIME(1.5,0,0)":             "0.0416666666666667",
 		"TIME(23,120,0)":            "0.0416666666666667",
-		"TIME(12,0,86400)":          "0.5",
+		"TIME(23,0,7200)":           "0.0416666666666667",
 		// TIMEVALUE
 		"TIMEVALUE(\"2:23\")":             "0.0993055555555555",
 		"TIMEVALUE(\"2:23 am\")":          "0.0993055555555555",
@@ -4249,9 +4250,13 @@ func TestCalcCellValue(t *testing.T) {
 		"SECOND(\"\")":      {"#VALUE!", "#VALUE!"},
 		"SECOND(\"25:55\")": {"#VALUE!", "#VALUE!"},
 		// TIME
-		"TIME()":         {"#VALUE!", "TIME requires 3 number arguments"},
-		"TIME(\"\",0,0)": {"#VALUE!", "TIME requires 3 number arguments"},
-		"TIME(0,0,-1)":   {"#NUM!", "#NUM!"},
+		"TIME()":           {"#VALUE!", "TIME requires 3 number arguments"},
+		"TIME(\"\",0,0)":   {"#VALUE!", "TIME requires 3 number arguments"},
+		"TIME(0,0,-1)":     {"#NUM!", "#NUM!"},
+		"TIME(0,0,32768)":  {"#NUM!", "#NUM!"},
+		"TIME(0,32768,0)":  {"#NUM!", "#NUM!"},
+		"TIME(12,0,86400)": {"#NUM!", "#NUM!"},
+		"TIME(32768,0,0)":  {"#NUM!", "#NUM!"},
 		// TIMEVALUE
 		"TIMEVALUE()":          {"#VALUE!", "TIMEVALUE requires exactly 1 argument"},
 		"TIMEVALUE(1)":         {"#VALUE!", "#VALUE!"},

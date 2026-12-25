@@ -13828,11 +13828,14 @@ func (fn *formulaFuncs) TIME(argsList *list.List) formulaArg {
 	if h.Type != ArgNumber || m.Type != ArgNumber || s.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "TIME requires 3 number arguments")
 	}
-	seconds := h.Number*3600 + m.Number*60 + s.Number
+	hour, minute, second := math.Trunc(h.Number), math.Trunc(m.Number), math.Trunc(s.Number)
+	if hour > 32767 || minute > 32767 || second > 32767 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	seconds := hour*3600 + minute*60 + second
 	if seconds < 0 {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	// The result is a time of day, so whole days are dropped
 	return newNumberFormulaArg(math.Mod(seconds, 86400) / 86400)
 }
 
@@ -13859,11 +13862,7 @@ func (fn *formulaFuncs) TIMEVALUE(argsList *list.List) formulaArg {
 	if pm {
 		h += 12
 	}
-	args := list.New()
-	args.PushBack(newNumberFormulaArg(float64(h)))
-	args.PushBack(newNumberFormulaArg(float64(m)))
-	args.PushBack(newNumberFormulaArg(s))
-	return fn.TIME(args)
+	return newNumberFormulaArg(math.Mod(float64(h*3600+m*60)+s, 86400) / 86400)
 }
 
 // TODAY function returns the current date. The function has no arguments and
