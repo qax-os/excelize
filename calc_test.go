@@ -6041,11 +6041,14 @@ func TestCalcFTEST(t *testing.T) {
 		{6.7, 8.4},
 		{3.9, 7.7},
 		{4.6, 6.6},
+		{nil, nil},
+		{"text", true},
 	}
 	f := prepareCalcData(cellData)
 	formulaList := map[string]string{
 		"FTEST(A2:A11,B2:B11)":  "0.95403555939413",
 		"F.TEST(A2:A11,B2:B11)": "0.95403555939413",
+		"F.TEST(A2:A13,B2:B13)": "0.95403555939413",
 	}
 	for formula, expected := range formulaList {
 		assert.NoError(t, f.SetCellFormula("Sheet1", "C1", formula))
@@ -7001,10 +7004,15 @@ func TestCalcNETWORKDAYSandWORKDAY(t *testing.T) {
 func TestCalcZTEST(t *testing.T) {
 	f := NewFile()
 	assert.NoError(t, f.SetSheetRow("Sheet1", "A1", &[]int{4, 5, 2, 5, 8, 9, 3, 2, 3, 8, 9, 5}))
+	assert.NoError(t, f.SetSheetRow("Sheet1", "A3", &[]interface{}{"7", "text", true}))
 	formulaList := map[string]string{
 		"Z.TEST(A1:L1,5)":   "0.371103278558538",
 		"Z.TEST(A1:L1,6)":   "0.838129187019751",
 		"Z.TEST(A1:L1,5,1)": "0.193238115385616",
+		"Z.TEST(A1:L2,5)":   "0.371103278558538",
+		"Z.TEST(A1:L2,5,1)": "0.193238115385616",
+		"Z.TEST(A1:L3,5)":   "0.371103278558538",
+		"Z.TEST(A1:L3,5,1)": "0.193238115385616",
 		"ZTEST(A1:L1,5)":    "0.371103278558538",
 		"ZTEST(A1:L1,6)":    "0.838129187019751",
 		"ZTEST(A1:L1,5,1)":  "0.193238115385616",
