@@ -163,9 +163,15 @@ func readFile(file *zip.File) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	dat := make([]byte, 0, file.FileInfo().Size())
+	// The size is declared by the file itself, so don't allocate more than 1 MB
+	// before the content has been read.
+	size := file.FileInfo().Size()
+	dat := make([]byte, 0, min(size, 1<<20))
 	buff := bytes.NewBuffer(dat)
-	_, _ = io.Copy(buff, rc)
+	if n, _ := io.Copy(buff, rc); n != size {
+		_ = rc.Close()
+		return nil, zip.ErrFormat
+	}
 	return buff.Bytes(), rc.Close()
 }
 
