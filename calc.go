@@ -13833,7 +13833,7 @@ func (fn *formulaFuncs) TIME(argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
 	seconds := hour*3600 + minute*60 + second
-	if seconds < 0 {
+	if h.Number*3600+m.Number*60+s.Number < 0 || seconds < 0 {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
 	return newNumberFormulaArg(math.Mod(seconds, 86400) / 86400)

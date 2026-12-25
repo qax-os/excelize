@@ -1864,6 +1864,7 @@ func TestCalcCellValue(t *testing.T) {
 		"TIME(1.5,0,0)":             "0.0416666666666667",
 		"TIME(23,120,0)":            "0.0416666666666667",
 		"TIME(23,0,7200)":           "0.0416666666666667",
+		"TIME(1,-30,0)":             "0.0208333333333333",
 		// TIMEVALUE
 		"TIMEVALUE(\"2:23\")":             "0.0993055555555555",
 		"TIMEVALUE(\"2:23 am\")":          "0.0993055555555555",
@@ -1871,6 +1872,7 @@ func TestCalcCellValue(t *testing.T) {
 		"TIMEVALUE(\"14:23:00\")":         "0.599305555555556",
 		"TIMEVALUE(\"00:02:23\")":         "0.00165509259259259",
 		"TIMEVALUE(\"01/01/2011 02:23\")": "0.0993055555555555",
+		"TIMEVALUE(\"1:00:00.5\")":        "0.0416724537037037",
 		// WEEKDAY
 		"WEEKDAY(0)":                 "7",
 		"WEEKDAY(1)":                 "1",
@@ -4257,6 +4259,7 @@ func TestCalcCellValue(t *testing.T) {
 		"TIME(0,32768,0)":  {"#NUM!", "#NUM!"},
 		"TIME(12,0,86400)": {"#NUM!", "#NUM!"},
 		"TIME(32768,0,0)":  {"#NUM!", "#NUM!"},
+		"TIME(0,0,-0.5)":   {"#NUM!", "#NUM!"},
 		// TIMEVALUE
 		"TIMEVALUE()":          {"#VALUE!", "TIMEVALUE requires exactly 1 argument"},
 		"TIMEVALUE(1)":         {"#VALUE!", "#VALUE!"},
