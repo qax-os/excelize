@@ -5055,6 +5055,9 @@ var (
 // currently. For example: the hexadecimal language code 3010429 (fa-IR,301)
 // will be convert to 0429 (fa-IR).
 func getSupportedLanguageInfo(lang string) (languageInfo, bool) {
+	if lang == "" {
+		return languageInfo{}, false
+	}
 	hex := lang
 	if len(hex) > 4 {
 		hex = hex[len(hex)-4:]
