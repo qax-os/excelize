@@ -305,6 +305,11 @@ type formulaArg struct {
 	Boolean              bool
 }
 
+func (fa formulaArg) isRef() bool {
+	return fa.cellRefs != nil && fa.cellRefs.Len() > 0 ||
+		fa.cellRanges != nil && fa.cellRanges.Len() > 0
+}
+
 // Value returns a string data type of the formula argument.
 func (fa formulaArg) Value() (value string) {
 	switch fa.Type {
@@ -5466,26 +5471,40 @@ func (fn *formulaFuncs) POWER(argsList *list.List) formulaArg {
 //	PRODUCT(number1,[number2],...)
 func (fn *formulaFuncs) PRODUCT(argsList *list.List) formulaArg {
 	product := 1.0
+	hasNumber := false
+	multiply := func(n float64) {
+		product *= n
+		hasNumber = true
+	}
 	for arg := argsList.Front(); arg != nil; arg = arg.Next() {
 		token := arg.Value.(formulaArg)
 		switch token.Type {
 		case ArgString:
+			if token.isRef() {
+				continue
+			}
 			num := token.ToNumber()
 			if num.Type != ArgNumber {
 				return num
 			}
-			product = product * num.Number
+			multiply(num.Number)
 		case ArgNumber:
-			product = product * token.Number
+			if token.Boolean && token.isRef() {
+				continue
+			}
+			multiply(token.Number)
 		case ArgMatrix:
 			for _, row := range token.Matrix {
 				for _, cell := range row {
-					if cell.Type == ArgNumber {
-						product *= cell.Number
+					if cell.Type == ArgNumber && !cell.Boolean {
+						multiply(cell.Number)
 					}
 				}
 			}
 		}
+	}
+	if !hasNumber {
+		return newNumberFormulaArg(0)
 	}
 	return newNumberFormulaArg(product)
 }
@@ -6235,8 +6254,7 @@ func (fn *formulaFuncs) SUM(argsList *list.List) formulaArg {
 	var sum float64
 	var sumArg func(formulaArg, bool)
 	sumArg = func(arg formulaArg, isRef bool) {
-		isRef = isRef || (arg.cellRefs != nil && arg.cellRefs.Len() > 0) ||
-			(arg.cellRanges != nil && arg.cellRanges.Len() > 0)
+		isRef = isRef || arg.isRef()
 		switch arg.Type {
 		case ArgString:
 			if isRef {
@@ -6354,11 +6372,14 @@ func (fn *formulaFuncs) sumproduct(argsList *list.List) formulaArg {
 		}
 		switch token.Type {
 		case ArgString, ArgNumber:
-			if num := token.ToNumber(); num.Type == ArgNumber {
-				sum = fn.PRODUCT(argsList).Number
-				continue
+			num := token.ToNumber()
+			if num.Type != ArgNumber {
+				return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 			}
-			return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+			if arg == argsList.Front() {
+				sum = 1
+			}
+			sum *= num.Number
 		case ArgMatrix:
 			args := token.ToList()
 			if res == nil {
@@ -8353,8 +8374,7 @@ func (fn *formulaFuncs) COUNT(argsList *list.List) formulaArg {
 	var count int
 	var countArg func(formulaArg, bool)
 	countArg = func(arg formulaArg, isRef bool) {
-		isRef = isRef || (arg.cellRefs != nil && arg.cellRefs.Len() > 0) ||
-			(arg.cellRanges != nil && arg.cellRanges.Len() > 0)
+		isRef = isRef || arg.isRef()
 		switch arg.Type {
 		case ArgString:
 			if isRef {
@@ -12177,11 +12197,7 @@ func (fn *formulaFuncs) ISREF(argsList *list.List) formulaArg {
 	if argsList.Len() != 1 {
 		return newErrorFormulaArg(formulaErrorVALUE, "ISREF requires 1 argument")
 	}
-	arg := argsList.Front().Value.(formulaArg)
-	if arg.cellRanges != nil && arg.cellRanges.Len() > 0 || arg.cellRefs != nil && arg.cellRefs.Len() > 0 {
-		return newBoolFormulaArg(true)
-	}
-	return newBoolFormulaArg(false)
+	return newBoolFormulaArg(argsList.Front().Value.(formulaArg).isRef())
 }
 
 // ISTEXT function tests if a supplied value is text, and if so, returns TRUE;
