@@ -556,7 +556,7 @@ func (f *File) setSheetBackground(sheet, extension string, file []byte) error {
 	if !ok {
 		return ErrImgExt
 	}
-	name := f.addMedia(file, imageType)
+	name, _ := f.addMedia(file, imageType)
 	sheetXMLPath, _ := f.getSheetXMLPath(sheet)
 	sheetRels := "xl/worksheets/_rels/" + strings.TrimPrefix(sheetXMLPath, "xl/worksheets/") + ".rels"
 	rID := f.addRels(sheetRels, SourceRelationshipImage, strings.Replace(name, "xl", "..", 1), "")
@@ -2460,11 +2460,12 @@ func (f *File) AddEmbeddedObject(sheet string, opts *EmbeddedObject) error {
 	if err = f.addContentTypePart(objectID, "oleObject"); err != nil {
 		return err
 	}
+	iconMedia, _ := f.addMedia(opts.Icon, imageType)
 	vmlOpts := vmlOptions{
 		vmlType: vmlTypeEmbeddedObjects, sheet: sheet, FormControl: FormControl{
 			Cell: opts.Cell, Width: uint(defaultColWidthPixels),
 		},
-		relTarget: f.addMedia(opts.Icon, imageType),
+		relTarget: iconMedia,
 	}
 	_ = f.setContentTypePartImageExtensions()
 	if opts.Format != nil {

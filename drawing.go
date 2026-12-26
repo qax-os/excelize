@@ -21,9 +21,10 @@ import (
 )
 
 // prepareDrawing provides a function to prepare drawing ID and XML by given
-// drawingID, worksheet name and default drawingXML.
-func (f *File) prepareDrawing(ws *xlsxWorksheet, drawingID int, sheet, drawingXML string) (int, string) {
-	sheetRelationshipsDrawingXML := "../drawings/drawing" + strconv.Itoa(drawingID) + ".xml"
+// worksheet. The drawing files are only counted when the worksheet doesn't
+// have a drawing yet.
+func (f *File) prepareDrawing(ws *xlsxWorksheet, sheet string) (drawingID int, drawingXML string) {
+	var sheetRelationshipsDrawingXML string
 	if ws.Drawing != nil {
 		// The worksheet already has a picture or chart relationships, use the
 		// relationships drawing ../drawings/drawing%d.xml or /xl/drawings/drawing%d.xml.
@@ -32,6 +33,9 @@ func (f *File) prepareDrawing(ws *xlsxWorksheet, drawingID int, sheet, drawingXM
 		drawingXML = strings.ReplaceAll(sheetRelationshipsDrawingXML, "..", "xl")
 	} else {
 		// Add first picture for given sheet.
+		drawingID = f.countDrawings() + 1
+		drawingXML = "xl/drawings/drawing" + strconv.Itoa(drawingID) + ".xml"
+		sheetRelationshipsDrawingXML = "../drawings/drawing" + strconv.Itoa(drawingID) + ".xml"
 		sheetXMLPath, _ := f.getSheetXMLPath(sheet)
 		sheetRels := "xl/worksheets/_rels/" + strings.TrimPrefix(sheetXMLPath, "xl/worksheets/") + ".rels"
 		rID := f.addRels(sheetRels, SourceRelationshipDrawingML, sheetRelationshipsDrawingXML, "")
