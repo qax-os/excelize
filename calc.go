@@ -13828,11 +13828,15 @@ func (fn *formulaFuncs) TIME(argsList *list.List) formulaArg {
 	if h.Type != ArgNumber || m.Type != ArgNumber || s.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "TIME requires 3 number arguments")
 	}
-	t := (h.Number*3600 + m.Number*60 + s.Number) / 86400
-	if t < 0 {
+	hour, minute, second := math.Trunc(h.Number), math.Trunc(m.Number), math.Trunc(s.Number)
+	if hour > 32767 || minute > 32767 || second > 32767 {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(t)
+	seconds := hour*3600 + minute*60 + second
+	if h.Number*3600+m.Number*60+s.Number < 0 || seconds < 0 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	return newNumberFormulaArg(math.Mod(seconds, 86400) / 86400)
 }
 
 // TIMEVALUE function converts a text representation of a time, into an Excel
@@ -13858,11 +13862,7 @@ func (fn *formulaFuncs) TIMEVALUE(argsList *list.List) formulaArg {
 	if pm {
 		h += 12
 	}
-	args := list.New()
-	args.PushBack(newNumberFormulaArg(float64(h)))
-	args.PushBack(newNumberFormulaArg(float64(m)))
-	args.PushBack(newNumberFormulaArg(s))
-	return fn.TIME(args)
+	return newNumberFormulaArg(math.Mod(float64(h*3600+m*60)+s, 86400) / 86400)
 }
 
 // TODAY function returns the current date. The function has no arguments and

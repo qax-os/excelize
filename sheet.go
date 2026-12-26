@@ -1824,14 +1824,8 @@ func (f *File) SetDefinedName(definedName *DefinedName) error {
 		}
 	}
 	if wb.DefinedNames != nil {
-		for _, dn := range wb.DefinedNames.DefinedName {
-			if dn.Name != definedName.Name {
-				continue
-			}
-			if (dn.LocalSheetID == nil && d.LocalSheetID == nil) ||
-				(dn.LocalSheetID != nil && d.LocalSheetID != nil && *dn.LocalSheetID == *d.LocalSheetID) {
-				return ErrDefinedNameDuplicate
-			}
+		if hasDefinedName(wb.DefinedNames.DefinedName, d) {
+			return ErrDefinedNameDuplicate
 		}
 		wb.DefinedNames.DefinedName = append(wb.DefinedNames.DefinedName, d)
 		return nil
@@ -1840,6 +1834,21 @@ func (f *File) SetDefinedName(definedName *DefinedName) error {
 		DefinedName: []xlsxDefinedName{d},
 	}
 	return nil
+}
+
+// hasDefinedName provides a function to check if a defined name with the same
+// name and scope as the given one already exists.
+func hasDefinedName(definedNames []xlsxDefinedName, d xlsxDefinedName) bool {
+	for _, dn := range definedNames {
+		if dn.Name != d.Name {
+			continue
+		}
+		if (dn.LocalSheetID == nil && d.LocalSheetID == nil) ||
+			(dn.LocalSheetID != nil && d.LocalSheetID != nil && *dn.LocalSheetID == *d.LocalSheetID) {
+			return true
+		}
+	}
+	return false
 }
 
 // DeleteDefinedName provides a function to delete the defined names of the
