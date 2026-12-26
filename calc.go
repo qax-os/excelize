@@ -2408,7 +2408,7 @@ func (fn *formulaFuncs) BIN2DEC(argsList *list.List) formulaArg {
 	if number.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, number.Error)
 	}
-	return fn.bin2dec(token.Value())
+	return fn.bin2dec(conversionDigits(token))
 }
 
 // BIN2HEX function converts a Binary (Base 2) number into a Hexadecimal
@@ -2427,7 +2427,7 @@ func (fn *formulaFuncs) BIN2HEX(argsList *list.List) formulaArg {
 	if number.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, number.Error)
 	}
-	decimal, newList := fn.bin2dec(token.Value()), list.New()
+	decimal, newList := fn.bin2dec(conversionDigits(token)), list.New()
 	if decimal.Type != ArgNumber {
 		return decimal
 	}
@@ -2454,7 +2454,7 @@ func (fn *formulaFuncs) BIN2OCT(argsList *list.List) formulaArg {
 	if number.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, number.Error)
 	}
-	decimal, newList := fn.bin2dec(token.Value()), list.New()
+	decimal, newList := fn.bin2dec(conversionDigits(token)), list.New()
 	if decimal.Type != ArgNumber {
 		return decimal
 	}
@@ -2467,22 +2467,40 @@ func (fn *formulaFuncs) BIN2OCT(argsList *list.List) formulaArg {
 
 // bin2dec is an implementation of the formula function BIN2DEC.
 func (fn *formulaFuncs) bin2dec(number string) formulaArg {
-	decimal, length := 0.0, len(number)
-	for i := length; i > 0; i-- {
-		s := string(number[length-i])
-		if i == 10 && s == "1" {
-			decimal += math.Pow(-2.0, float64(i-1))
-			continue
-		}
-		if s == "1" {
-			decimal += math.Pow(2.0, float64(i-1))
-			continue
-		}
-		if s != "0" {
-			return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
-		}
+	return radixToDecimal(number, 2)
+}
+
+// conversionDigits returns the digits of the number argument of the base
+// conversion functions, writing a numeric argument out in full rather than in
+// scientific notation.
+func conversionDigits(token formulaArg) string {
+	if token.Type == ArgNumber {
+		return strconv.FormatFloat(token.Number, 'f', -1, 64)
 	}
-	return newNumberFormulaArg(decimal)
+	return token.Value()
+}
+
+// radixToDecimal converts a binary, octal or hexadecimal number of at most 10
+// characters into a decimal number. The most significant bit is the sign bit,
+// and negative numbers are represented using two's-complement notation, so 10
+// characters cover 10 bits in binary, 30 bits in octal and 40 bits in
+// hexadecimal.
+func radixToDecimal(number string, base int) formulaArg {
+	if len(number) > 10 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	if number == "" {
+		return newNumberFormulaArg(0)
+	}
+	n, err := strconv.ParseUint(number, base, 64)
+	if err != nil {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	bits := map[int]uint{2: 10, 8: 30, 16: 40}[base]
+	if n >= 1<<(bits-1) {
+		return newNumberFormulaArg(float64(int64(n) - int64(1)<<bits))
+	}
+	return newNumberFormulaArg(float64(n))
 }
 
 // BITAND function returns the bitwise 'AND' for two supplied integers. The
@@ -3212,6 +3230,11 @@ func (fn *formulaFuncs) dec2x(name string, argsList *list.List) formulaArg {
 	}
 	n := int64(decimal.Number)
 	binary := strconv.FormatUint(*(*uint64)(unsafe.Pointer(&n)), base)
+	if decimal.Number < 0 && len(binary) > 10 {
+		// Negative numbers always use the 10-character two's-complement
+		// notation, and places is ignored.
+		return newStringFormulaArg(strings.ToUpper(binary[len(binary)-10:]))
+	}
 	if argsList.Len() == 2 {
 		places := argsList.Back().Value.(formulaArg).ToNumber()
 		if places.Type != ArgNumber {
@@ -3222,9 +3245,6 @@ func (fn *formulaFuncs) dec2x(name string, argsList *list.List) formulaArg {
 			return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 		}
 		return newStringFormulaArg(strings.ToUpper(fmt.Sprintf("%s%s", strings.Repeat("0", int(places.Number)-binaryPlaces), binary)))
-	}
-	if decimal.Number < 0 && len(binary) > 10 {
-		return newStringFormulaArg(strings.ToUpper(binary[len(binary)-10:]))
 	}
 	return newStringFormulaArg(strings.ToUpper(binary))
 }
@@ -3359,7 +3379,7 @@ func (fn *formulaFuncs) HEX2BIN(argsList *list.List) formulaArg {
 	if argsList.Len() > 2 {
 		return newErrorFormulaArg(formulaErrorVALUE, "HEX2BIN allows at most 2 arguments")
 	}
-	decimal, newList := fn.hex2dec(argsList.Front().Value.(formulaArg).Value()), list.New()
+	decimal, newList := fn.hex2dec(conversionDigits(argsList.Front().Value.(formulaArg))), list.New()
 	if decimal.Type != ArgNumber {
 		return decimal
 	}
@@ -3378,7 +3398,7 @@ func (fn *formulaFuncs) HEX2DEC(argsList *list.List) formulaArg {
 	if argsList.Len() != 1 {
 		return newErrorFormulaArg(formulaErrorVALUE, "HEX2DEC requires 1 numeric argument")
 	}
-	return fn.hex2dec(argsList.Front().Value.(formulaArg).Value())
+	return fn.hex2dec(conversionDigits(argsList.Front().Value.(formulaArg)))
 }
 
 // HEX2OCT function converts a Hexadecimal (Base 16) number into an Octal
@@ -3392,7 +3412,7 @@ func (fn *formulaFuncs) HEX2OCT(argsList *list.List) formulaArg {
 	if argsList.Len() > 2 {
 		return newErrorFormulaArg(formulaErrorVALUE, "HEX2OCT allows at most 2 arguments")
 	}
-	decimal, newList := fn.hex2dec(argsList.Front().Value.(formulaArg).Value()), list.New()
+	decimal, newList := fn.hex2dec(conversionDigits(argsList.Front().Value.(formulaArg))), list.New()
 	if decimal.Type != ArgNumber {
 		return decimal
 	}
@@ -3405,19 +3425,7 @@ func (fn *formulaFuncs) HEX2OCT(argsList *list.List) formulaArg {
 
 // hex2dec is an implementation of the formula function HEX2DEC.
 func (fn *formulaFuncs) hex2dec(number string) formulaArg {
-	decimal, length := 0.0, len(number)
-	for i := length; i > 0; i-- {
-		num, err := strconv.ParseInt(string(number[length-i]), 16, 64)
-		if err != nil {
-			return newErrorFormulaArg(formulaErrorNUM, err.Error())
-		}
-		if i == 10 && string(number[length-i]) == "F" {
-			decimal += math.Pow(-16.0, float64(i-1))
-			continue
-		}
-		decimal += float64(num) * math.Pow(16.0, float64(i-1))
-	}
-	return newNumberFormulaArg(decimal)
+	return radixToDecimal(number, 16)
 }
 
 // IMABS function returns the absolute value (the modulus) of a complex
@@ -3918,7 +3926,10 @@ func (fn *formulaFuncs) OCT2BIN(argsList *list.List) formulaArg {
 	if number.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, number.Error)
 	}
-	decimal, newList := fn.oct2dec(token.Value()), list.New()
+	decimal, newList := fn.oct2dec(conversionDigits(token)), list.New()
+	if decimal.Type != ArgNumber {
+		return decimal
+	}
 	newList.PushBack(decimal)
 	if argsList.Len() == 2 {
 		newList.PushBack(argsList.Back().Value.(formulaArg))
@@ -3939,7 +3950,7 @@ func (fn *formulaFuncs) OCT2DEC(argsList *list.List) formulaArg {
 	if number.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, number.Error)
 	}
-	return fn.oct2dec(token.Value())
+	return fn.oct2dec(conversionDigits(token))
 }
 
 // OCT2HEX function converts an Octal (Base 8) number into a Hexadecimal
@@ -3958,7 +3969,10 @@ func (fn *formulaFuncs) OCT2HEX(argsList *list.List) formulaArg {
 	if number.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, number.Error)
 	}
-	decimal, newList := fn.oct2dec(token.Value()), list.New()
+	decimal, newList := fn.oct2dec(conversionDigits(token)), list.New()
+	if decimal.Type != ArgNumber {
+		return decimal
+	}
 	newList.PushBack(decimal)
 	if argsList.Len() == 2 {
 		newList.PushBack(argsList.Back().Value.(formulaArg))
@@ -3968,16 +3982,7 @@ func (fn *formulaFuncs) OCT2HEX(argsList *list.List) formulaArg {
 
 // oct2dec is an implementation of the formula function OCT2DEC.
 func (fn *formulaFuncs) oct2dec(number string) formulaArg {
-	decimal, length := 0.0, len(number)
-	for i := length; i > 0; i-- {
-		num, _ := strconv.Atoi(string(number[length-i]))
-		if i == 10 && string(number[length-i]) == "7" {
-			decimal += math.Pow(-8.0, float64(i-1))
-			continue
-		}
-		decimal += float64(num) * math.Pow(8.0, float64(i-1))
-	}
-	return newNumberFormulaArg(decimal)
+	return radixToDecimal(number, 8)
 }
 
 // Math and Trigonometric Functions
