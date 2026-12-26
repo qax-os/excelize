@@ -7428,9 +7428,36 @@ func binomCoeff(n, k float64) float64 {
 	return fact(n) / (fact(k) * fact(n-k))
 }
 
+// logBinomCoeff returns the natural logarithm of the binomial coefficient
+// n choose k, which stays finite where the coefficient itself overflows.
+func logBinomCoeff(n, k float64) float64 {
+	k = math.Min(k, n-k)
+	if k < 1e5 {
+		var sum float64
+		for i := 1.0; i <= k; i++ {
+			sum += math.Log((n - k + i) / i)
+		}
+		return sum
+	}
+	a, _ := math.Lgamma(n + 1)
+	b, _ := math.Lgamma(k + 1)
+	c, _ := math.Lgamma(n - k + 1)
+	return a - b - c
+}
+
 // binomdist implement binomial distribution calculation.
 func binomdist(x, n, p float64) float64 {
-	return binomCoeff(n, x) * math.Pow(p, x) * math.Pow(1-p, n-x)
+	if result := binomCoeff(n, x) * math.Pow(p, x) * math.Pow(1-p, n-x); !math.IsNaN(result) && !math.IsInf(result, 0) {
+		return result
+	}
+	// fact(n) overflows above 170 trials: work with logarithms instead
+	if p == 0 || p == 1 {
+		if (p == 0 && x == 0) || (p == 1 && x == n) {
+			return 1
+		}
+		return 0
+	}
+	return math.Exp(logBinomCoeff(n, x) + x*math.Log(p) + (n-x)*math.Log1p(-p))
 }
 
 // BINOMdotDIST function returns the Binomial Distribution probability for a
