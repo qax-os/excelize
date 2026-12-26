@@ -6357,6 +6357,53 @@ func TestCalcSUMIFExactMatch(t *testing.T) {
 	}
 }
 
+func TestCalcNumericTextCriteria(t *testing.T) {
+	cellData := [][]interface{}{
+		{"012345678901", 100, "North", "012345678901"},
+		{"0099887766", 200, "North"},
+		{"012345678901", 400, "South"},
+		{"006", 1, "North"},
+		{"06", 2, "North"},
+		{"6", 4, "South"},
+		{6, 8, "South"},
+		{"ABC123", 16, "North"},
+		{"1_23", 100},
+		{"0x1.ecp+6", 10},
+		{"0123", 1},
+	}
+	f := prepareCalcData(cellData)
+	formulaList := map[string]string{
+		`SUMIF(A9:A11,123,B9:B11)`:                 "1",
+		`COUNTIFS(A9:A11,"123")`:                   "1",
+		`SUMIFS(B1:B8,A1:A8,D1)`:                   "500",
+		`SUMIFS(B1:B8,A1:A8,"012345678901")`:       "500",
+		`SUMIFS(B1:B8,A1:A8,"=012345678901")`:      "500",
+		`SUMIFS(B1:B8,A1:A8,"<>012345678901")`:     "731",
+		`SUMIFS(B1:B8,A1:A8,D1,C1:C8,"North")`:     "100",
+		`SUMIFS(B1:B8,C1:C8,"South",A1:A8,D1)`:     "400",
+		`SUMIFS(B1:B8,A1:A8,"0099887766")`:         "200",
+		`SUMIFS(B1:B8,A1:A8,"99887766")`:           "200",
+		`SUMIFS(B1:B8,A1:A8,"0099887767")`:         "0",
+		`SUMIFS(B1:B8,A1:A8,"06")`:                 "15",
+		`SUMIFS(B1:B8,A1:A8,6)`:                    "15",
+		`SUMIFS(B1:B8,A1:A8,"<7")`:                 "8",
+		`SUMIFS(B1:B8,A1:A8,"ABC123")`:             "16",
+		`SUMIF(A1:A8,D1,B1:B8)`:                    "500",
+		`SUMIF(A1:A8,"06",B1:B8)`:                  "15",
+		`COUNTIFS(A1:A8,D1)`:                       "2",
+		`COUNTIFS(A1:A8,"06",C1:C8,"North")`:       "2",
+		`AVERAGEIFS(B1:B8,A1:A8,D1)`:               "250",
+		`_xlfn.MAXIFS(B1:B8,A1:A8,D1)`:             "400",
+		`_xlfn.MINIFS(B1:B8,A1:A8,"012345678901")`: "100",
+	}
+	for formula, expected := range formulaList {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "E1", formula))
+		result, err := f.CalcCellValue("Sheet1", "E1")
+		assert.NoError(t, err, formula)
+		assert.Equal(t, expected, result, formula)
+	}
+}
+
 func TestCalcXIRR(t *testing.T) {
 	cellData := [][]interface{}{
 		{-100.00, 42370},
