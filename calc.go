@@ -10470,12 +10470,12 @@ func norminv(p float64) formulaArg {
 	}
 	pLow := 0.02425   // Use lower region approx. below this
 	pHigh := 1 - pLow // Use upper region approx. above this
-	arg := newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	var x float64
 	if 0 < p && p < pLow {
 		// Rational approximation for lower region.
 		q := math.Sqrt(-2 * math.Log(p))
-		return newNumberFormulaArg((((((c[1]*q+c[2])*q+c[3])*q+c[4])*q+c[5])*q + c[6]) /
-			((((d[1]*q+d[2])*q+d[3])*q+d[4])*q + 1))
+		x = (((((c[1]*q+c[2])*q+c[3])*q+c[4])*q+c[5])*q + c[6]) /
+			((((d[1]*q+d[2])*q+d[3])*q+d[4])*q + 1)
 	} else if pLow <= p && p <= pHigh {
 		// Rational approximation for central region.
 		q := p - 0.5
@@ -10484,15 +10484,28 @@ func norminv(p float64) formulaArg {
 		f2 := (b[1]*r + b[2]) * r
 		f3 := ((math.Nextafter(f2, f2)+b[3])*r + b[4]) * r
 		f4 := (math.Nextafter(f3, f3) + b[5]) * r
-		return newNumberFormulaArg((math.Nextafter(f1, f1) + a[6]) * q /
-			(math.Nextafter(f4, f4) + 1))
+		x = (math.Nextafter(f1, f1) + a[6]) * q /
+			(math.Nextafter(f4, f4) + 1)
 	} else if pHigh < p && p < 1 {
 		// Rational approximation for upper region.
 		q := math.Sqrt(-2 * math.Log(1-p))
-		return newNumberFormulaArg(-(((((c[1]*q+c[2])*q+c[3])*q+c[4])*q+c[5])*q + c[6]) /
-			((((d[1]*q+d[2])*q+d[3])*q+d[4])*q + 1))
+		x = -(((((c[1]*q+c[2])*q+c[3])*q+c[4])*q+c[5])*q + c[6]) /
+			((((d[1]*q+d[2])*q+d[3])*q+d[4])*q + 1)
+	} else {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return arg
+	// The rational approximation has a relative error of up to 1.15e-9. One
+	// step of Halley's method with the complementary error function, as its
+	// author recommends, brings it to full precision. Above 0.5 the step works
+	// on the upper tail, where 1 - p is exact.
+	var e float64
+	if p <= 0.5 {
+		e = 0.5*math.Erfc(-x/math.Sqrt2) - p
+	} else {
+		e = (1 - p) - 0.5*math.Erfc(x/math.Sqrt2)
+	}
+	u := e * math.Sqrt(2*math.Pi) * math.Exp(x*x/2)
+	return newNumberFormulaArg(x - u/(1+x*u/2))
 }
 
 // kth is an implementation of the formula functions LARGE and SMALL.
