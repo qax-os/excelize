@@ -6043,21 +6043,26 @@ func TestCalcCHITESTandCHISQdotTEST(t *testing.T) {
 func TestCalcFTEST(t *testing.T) {
 	cellData := [][]interface{}{
 		{"Group 1", "Group 2"},
-		{3.5, 9.2},
-		{4.7, 8.2},
-		{6.2, 7.3},
-		{4.9, 6.1},
-		{3.8, 5.4},
+		{3.5, 9.2, nil, 6, 20, 1},
+		{4.7, 8.2, nil, 7, 28, 2},
+		{6.2, 7.3, nil, 9, 31},
+		{4.9, 6.1, nil, 15, 38},
+		{3.8, 5.4, nil, 21, 40},
 		{5.5, 7.8},
 		{7.1, 5.9},
 		{6.7, 8.4},
 		{3.9, 7.7},
 		{4.6, 6.6},
+		{nil, nil},
+		{"text", true},
 	}
 	f := prepareCalcData(cellData)
+	assert.NoError(t, f.SetCellFormula("Sheet1", "F4", "1/0"))
 	formulaList := map[string]string{
 		"FTEST(A2:A11,B2:B11)":  "0.95403555939413",
 		"F.TEST(A2:A11,B2:B11)": "0.95403555939413",
+		"F.TEST(A2:A13,B2:B13)": "0.95403555939413",
+		"F.TEST(D2:D11,E2:E11)": "0.648317846786174",
 	}
 	for formula, expected := range formulaList {
 		assert.NoError(t, f.SetCellFormula("Sheet1", "C1", formula))
@@ -6071,11 +6076,14 @@ func TestCalcFTEST(t *testing.T) {
 		"FTEST(A12:A14,B2:B4)":  {"#DIV/0!", "#DIV/0!"},
 		"FTEST(A2:A4,B2:B2)":    {"#DIV/0!", "#DIV/0!"},
 		"FTEST(A2:A4,B12:B14)":  {"#DIV/0!", "#DIV/0!"},
+		"FTEST(F2:F4,B2:B4)":    {"#DIV/0!", "#DIV/0!"},
 		"F.TEST()":              {"#VALUE!", "F.TEST requires 2 arguments"},
 		"F.TEST(A2:A2,B2:B2)":   {"#DIV/0!", "#DIV/0!"},
 		"F.TEST(A12:A14,B2:B4)": {"#DIV/0!", "#DIV/0!"},
 		"F.TEST(A2:A4,B2:B2)":   {"#DIV/0!", "#DIV/0!"},
 		"F.TEST(A2:A4,B12:B14)": {"#DIV/0!", "#DIV/0!"},
+		"F.TEST(F2:F4,B2:B4)":   {"#DIV/0!", "#DIV/0!"},
+		"F.TEST(B2:B4,F2:F4)":   {"#DIV/0!", "#DIV/0!"},
 	}
 	for formula, expected := range calcError {
 		assert.NoError(t, f.SetCellFormula("Sheet1", "C1", formula))
@@ -7011,12 +7019,24 @@ func TestCalcNETWORKDAYSandWORKDAY(t *testing.T) {
 }
 
 func TestCalcZTEST(t *testing.T) {
-	f := NewFile()
-	assert.NoError(t, f.SetSheetRow("Sheet1", "A1", &[]int{4, 5, 2, 5, 8, 9, 3, 2, 3, 8, 9, 5}))
+	cellData := [][]interface{}{
+		{4, 5, 2, 5, 8, 9, 3, 2, 3, 8, 9, 5},
+		{},
+		{"7", "text", true},
+		{1, 2},
+		{3, 6, 7, 8, 6, 5, 4, 2, 1, 9},
+	}
+	f := prepareCalcData(cellData)
+	assert.NoError(t, f.SetCellFormula("Sheet1", "C4", "1/0"))
 	formulaList := map[string]string{
+		"Z.TEST(A5:T5,4)":   "0.0905741968513638",
 		"Z.TEST(A1:L1,5)":   "0.371103278558538",
 		"Z.TEST(A1:L1,6)":   "0.838129187019751",
 		"Z.TEST(A1:L1,5,1)": "0.193238115385616",
+		"Z.TEST(A1:L2,5)":   "0.371103278558538",
+		"Z.TEST(A1:L2,5,1)": "0.193238115385616",
+		"Z.TEST(A1:L3,5)":   "0.371103278558538",
+		"Z.TEST(A1:L3,5,1)": "0.193238115385616",
 		"ZTEST(A1:L1,5)":    "0.371103278558538",
 		"ZTEST(A1:L1,6)":    "0.838129187019751",
 		"ZTEST(A1:L1,5,1)":  "0.193238115385616",
@@ -7026,6 +7046,18 @@ func TestCalcZTEST(t *testing.T) {
 		result, err := f.CalcCellValue("Sheet1", "M1")
 		assert.NoError(t, err, formula)
 		assert.Equal(t, expected, result, formula)
+	}
+	calcError := map[string][]string{
+		"Z.TEST(A6:L6,5)":   {"#N/A", "#N/A"},
+		"Z.TEST(A4:C4,5)":   {"#DIV/0!", "#DIV/0!"},
+		"Z.TEST(A4:C4,5,1)": {"#DIV/0!", "#DIV/0!"},
+		"ZTEST(A4:C4,5)":    {"#DIV/0!", "#DIV/0!"},
+	}
+	for formula, expected := range calcError {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "M1", formula))
+		result, err := f.CalcCellValue("Sheet1", "M1")
+		assert.Equal(t, expected[0], result, formula)
+		assert.EqualError(t, err, expected[1], formula)
 	}
 }
 

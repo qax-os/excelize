@@ -9971,16 +9971,23 @@ func (fn *formulaFuncs) FdotTEST(argsList *list.List) formulaArg {
 	array1 := argsList.Front().Value.(formulaArg)
 	array2 := argsList.Back().Value.(formulaArg)
 	left, right := array1.ToList(), array2.ToList()
+	for _, args := range [][]formulaArg{left, right} {
+		for _, arg := range args {
+			if arg.Type == ArgError {
+				return arg
+			}
+		}
+	}
 	collectMatrix := func(args []formulaArg) (n, accu float64) {
 		var p, sum float64
 		for _, arg := range args {
-			if num := arg.ToNumber(); num.Type == ArgNumber {
-				x := num.Number - p
+			if arg.Type == ArgNumber && !arg.Boolean {
+				x := arg.Number - p
 				y := x / (n + 1)
 				p += y
 				accu += n * x * y
 				n++
-				sum += num.Number
+				sum += arg.Number
 			}
 		}
 		return
@@ -10003,11 +10010,7 @@ func (fn *formulaFuncs) FdotTEST(argsList *list.List) formulaArg {
 	if f2 == 0 {
 		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
 	}
-	args := list.New()
-	args.PushBack(newNumberFormulaArg(f1 / f2))
-	args.PushBack(newNumberFormulaArg(f3))
-	args.PushBack(newNumberFormulaArg(f4))
-	probability := (1 - fn.FDIST(args).Number) * 2
+	probability := 2 * pbeta(f4/(f4+f3*(f1/f2)), f4/2, f3/2)
 	if probability > 1 {
 		probability = 2 - probability
 	}
@@ -11920,8 +11923,15 @@ func (fn *formulaFuncs) ZTEST(argsList *list.List) formulaArg {
 	if argsLen > 3 {
 		return newErrorFormulaArg(formulaErrorVALUE, "ZTEST accepts at most 3 arguments")
 	}
-	arrArg, arrArgs := argsList.Front().Value.(formulaArg), list.New()
-	arrArgs.PushBack(arrArg)
+	arrArgs := list.New()
+	for _, arg := range argsList.Front().Value.(formulaArg).ToList() {
+		if arg.Type == ArgError {
+			return arg
+		}
+		if arg.Type == ArgNumber && !arg.Boolean {
+			arrArgs.PushBack(arg)
+		}
+	}
 	arr := fn.AVERAGE(arrArgs)
 	if arr.Type == ArgError {
 		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
@@ -11938,7 +11948,7 @@ func (fn *formulaFuncs) ZTEST(argsList *list.List) formulaArg {
 		sigma = fn.STDEV(arrArgs).ToNumber()
 	}
 	normsdistArg := list.New()
-	div := sigma.Number / math.Sqrt(float64(len(arrArg.ToList())))
+	div := sigma.Number / math.Sqrt(float64(arrArgs.Len()))
 	if div == 0 {
 		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
 	}
