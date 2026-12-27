@@ -5089,7 +5089,20 @@ func (f *File) applyBuiltInNumFmt(c *xlsxC, fmtCode string, numFmtID int, date19
 			fmtCode = fmt.Sprintf("%s hh:mm", f.options.ShortDatePattern)
 		}
 	}
-	return format(c.V, fmtCode, date1904, cellType, f.options)
+	return formatSections(c.V, f.parseNumFmt(fmtCode), date1904, cellType, f.options)
+}
+
+// parseNumFmt returns the parsed sections of a number format code. The result
+// is kept for the lifetime of the workbook because many cells usually share a
+// few number formats. The returned sections are shared between cells, so they
+// must not be modified.
+func (f *File) parseNumFmt(fmtCode string) []nfp.Section {
+	if sections, ok := f.numFmtCache.Load(fmtCode); ok {
+		return sections.([]nfp.Section)
+	}
+	p := nfp.NumberFormatParser()
+	sections, _ := f.numFmtCache.LoadOrStore(fmtCode, p.Parse(fmtCode))
+	return sections.([]nfp.Section)
 }
 
 // langNumFmtFuncEnUS returns number format code by given date and time pattern
@@ -5265,7 +5278,13 @@ func (nf *numberFormat) prepareNumberic(value string) {
 // the original cell value.
 func format(value, numFmt string, date1904 bool, cellType CellType, opts *Options) string {
 	p := nfp.NumberFormatParser()
-	nf := numberFormat{opts: opts, section: p.Parse(numFmt), value: value, date1904: date1904, cellType: cellType}
+	return formatSections(value, p.Parse(numFmt), date1904, cellType, opts)
+}
+
+// formatSections provides a function to return a string formatted by the parsed
+// number format sections, which are only read and never modified.
+func formatSections(value string, sections []nfp.Section, date1904 bool, cellType CellType, opts *Options) string {
+	nf := numberFormat{opts: opts, section: sections, value: value, date1904: date1904, cellType: cellType}
 	nf.number, nf.valueSectionType = nf.getValueSectionType(value)
 	nf.prepareNumberic(value)
 	for i, section := range nf.section {

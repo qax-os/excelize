@@ -1635,7 +1635,7 @@ func (f *File) formattedValue(c *xlsxC, raw bool, cellType CellType) (string, er
 		date1904 = wb.WorkbookPr.Date1904
 	}
 	if fmtCode, ok := s.getCustomNumFmtCode(numFmtID); ok {
-		return format(c.V, fmtCode, date1904, cellType, f.options), err
+		return formatSections(c.V, f.parseNumFmt(fmtCode), date1904, cellType, f.options), err
 	}
 	if fmtCode, ok := f.getBuiltInNumFmtCode(numFmtID); ok {
 		return f.applyBuiltInNumFmt(c, fmtCode, numFmtID, date1904, cellType), err
