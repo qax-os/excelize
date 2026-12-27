@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -352,6 +353,45 @@ func TestBstrMarshal(t *testing.T) {
 	}
 	for bstr, expected := range bstrs {
 		assert.Equal(t, expected, bstrMarshal(bstr))
+	}
+}
+
+func TestBstrLargeInput(t *testing.T) {
+	// The memory used must grow with the size of the input, not with its square.
+	const count = 1 << 14
+	allocated := func(fn func()) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		fn()
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	escaped := strings.Repeat("_x0041_", count)
+	assert.Less(t, allocated(func() {
+		assert.Equal(t, strings.Repeat("A", count), bstrUnmarshal(escaped))
+	}), uint64(64<<20))
+	assert.Less(t, allocated(func() {
+		assert.Equal(t, strings.Repeat("_x005F_x0041_", count), bstrMarshal(escaped))
+	}), uint64(64<<20))
+	// A shared string with a single text run is returned without a copy.
+	item := xlsxSI{T: &xlsxT{Val: strings.Repeat("A", 1<<20)}}
+	assert.Less(t, allocated(func() {
+		for i := 0; i < 100; i++ {
+			assert.Len(t, item.String(), 1<<20)
+		}
+	}), uint64(64<<20))
+}
+
+func TestStringItem(t *testing.T) {
+	run := func(val string) xlsxR { return xlsxR{T: &xlsxT{Val: val}} }
+	for expected, item := range map[string]xlsxSI{
+		"":   {},
+		"A":  {T: &xlsxT{Val: "_x0041_"}},
+		"ab": {T: &xlsxT{Val: "a"}, R: []xlsxR{run("b")}},
+		// An escape sequence can be split between the text and a rich text run.
+		"aA": {T: &xlsxT{Val: "a_x00"}, R: []xlsxR{run("41_")}},
+	} {
+		assert.Equal(t, expected, item.String())
 	}
 }
 
