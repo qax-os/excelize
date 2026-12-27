@@ -9971,6 +9971,13 @@ func (fn *formulaFuncs) FdotTEST(argsList *list.List) formulaArg {
 	array1 := argsList.Front().Value.(formulaArg)
 	array2 := argsList.Back().Value.(formulaArg)
 	left, right := array1.ToList(), array2.ToList()
+	for _, args := range [][]formulaArg{left, right} {
+		for _, arg := range args {
+			if arg.Type == ArgError {
+				return arg
+			}
+		}
+	}
 	collectMatrix := func(args []formulaArg) (n, accu float64) {
 		var p, sum float64
 		for _, arg := range args {
@@ -10003,11 +10010,7 @@ func (fn *formulaFuncs) FdotTEST(argsList *list.List) formulaArg {
 	if f2 == 0 {
 		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
 	}
-	args := list.New()
-	args.PushBack(newNumberFormulaArg(f1 / f2))
-	args.PushBack(newNumberFormulaArg(f3))
-	args.PushBack(newNumberFormulaArg(f4))
-	probability := (1 - fn.FDIST(args).Number) * 2
+	probability := 2 * pbeta(f4/(f4+f3*(f1/f2)), f4/2, f3/2)
 	if probability > 1 {
 		probability = 2 - probability
 	}
@@ -11922,6 +11925,9 @@ func (fn *formulaFuncs) ZTEST(argsList *list.List) formulaArg {
 	}
 	arrArgs := list.New()
 	for _, arg := range argsList.Front().Value.(formulaArg).ToList() {
+		if arg.Type == ArgError {
+			return arg
+		}
 		if arg.Type == ArgNumber && !arg.Boolean {
 			arrArgs.PushBack(arg)
 		}
