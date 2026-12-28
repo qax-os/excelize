@@ -15685,8 +15685,19 @@ func (fn *formulaFuncs) ANCHORARRAY(argsList *list.List) formulaArg {
 	if err != nil {
 		return newErrorFormulaArg(formulaErrorVALUE, err.Error())
 	}
-	ref := argsList.Front().Value.(formulaArg).cellRefs.Front().Value.(cellRef)
-	cell := ws.SheetData.Row[ref.Row-1].C[ref.Col-1]
+	arg := argsList.Front().Value.(formulaArg)
+	if arg.cellRefs == nil || arg.cellRefs.Len() == 0 {
+		return newErrorFormulaArg(formulaErrorVALUE, "ANCHORARRAY requires 1 numeric argument")
+	}
+	ref := arg.cellRefs.Front().Value.(cellRef)
+	if ref.Row-1 < 0 || ref.Row-1 >= len(ws.SheetData.Row) {
+		return newEmptyFormulaArg()
+	}
+	refRow := ws.SheetData.Row[ref.Row-1]
+	if ref.Col-1 < 0 || ref.Col-1 >= len(refRow.C) {
+		return newEmptyFormulaArg()
+	}
+	cell := refRow.C[ref.Col-1]
 	if cell.F == nil {
 		return newEmptyFormulaArg()
 	}
