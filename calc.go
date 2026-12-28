@@ -6008,10 +6008,11 @@ func (fn *formulaFuncs) STDEVA(argsList *list.List) formulaArg {
 
 // calcStdevPow is part of the implementation stdev.
 func calcStdevPow(result, count float64, n, m formulaArg) (float64, float64) {
+	diff := n.Number - m.Number
 	if result == -1 {
-		result = math.Pow(n.Number-m.Number, 2)
+		result = float64(diff * diff)
 	} else {
-		result += math.Pow(n.Number-m.Number, 2)
+		result += float64(diff * diff)
 	}
 	count++
 	return result, count
@@ -8525,11 +8526,12 @@ func (fn *formulaFuncs) DEVSQ(argsList *list.List) formulaArg {
 				continue
 			}
 			count++
+			diff := cell.Number - avg.Number
 			if count == 0 {
-				result = math.Pow(cell.Number-avg.Number, 2)
+				result = float64(diff * diff)
 				continue
 			}
-			result += math.Pow(cell.Number-avg.Number, 2)
+			result += float64(diff * diff)
 		}
 	}
 	if count == -1 {
@@ -9750,7 +9752,7 @@ func (fn *formulaFuncs) KURT(argsList *list.List) formulaArg {
 			}
 		}
 		if count > 3 {
-			return newNumberFormulaArg(summer*(count*(count+1)/((count-1)*(count-2)*(count-3))) - (3 * math.Pow(count-1, 2) / ((count - 2) * (count - 3))))
+			return newNumberFormulaArg(float64(summer*(count*(count+1)/((count-1)*(count-2)*(count-3)))) - (3 * float64((count-1)*(count-1)) / ((count - 2) * (count - 3))))
 		}
 	}
 	return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
@@ -10109,7 +10111,7 @@ func (fn *formulaFuncs) LOGNORMdotDIST(argsList *list.List) formulaArg {
 		return fn.NORMDIST(args)
 	}
 	return newNumberFormulaArg((1 / (math.Sqrt(2*math.Pi) * stdDev.Number * x.Number)) *
-		math.Exp(0-(math.Pow(math.Log(x.Number)-mean.Number, 2)/(2*math.Pow(stdDev.Number, 2)))))
+		math.Exp(0-(float64((math.Log(x.Number)-mean.Number)*(math.Log(x.Number)-mean.Number))/(2*float64(stdDev.Number*stdDev.Number)))))
 }
 
 // LOGNORMDIST function calculates the Cumulative Log-Normal Distribution
@@ -10340,7 +10342,7 @@ func (fn *formulaFuncs) NORMDIST(argsList *list.List) formulaArg {
 	if cumulative.Number == 1 {
 		return newNumberFormulaArg(0.5 * math.Erfc(-(x.Number-mean.Number)/(stdDev.Number*math.Sqrt(2))))
 	}
-	return newNumberFormulaArg((1 / (math.Sqrt(2*math.Pi) * stdDev.Number)) * math.Exp(0-(math.Pow(x.Number-mean.Number, 2)/(2*(stdDev.Number*stdDev.Number)))))
+	return newNumberFormulaArg((1 / (math.Sqrt(2*math.Pi) * stdDev.Number)) * math.Exp(0-(float64((x.Number-mean.Number)*(x.Number-mean.Number))/(2*(stdDev.Number*stdDev.Number)))))
 }
 
 // NORMdotINV function calculates the inverse of the Cumulative Normal
@@ -11222,14 +11224,16 @@ func (fn *formulaFuncs) skew(name string, argsList *list.List) formulaArg {
 			if num.Type == ArgError {
 				return num
 			}
-			summer += math.Pow((num.Number-mean.Number)/stdDev.Number, 3)
+			z := (num.Number - mean.Number) / stdDev.Number
+			summer += float64(z * z * z)
 			count++
 		case ArgList, ArgMatrix:
 			for _, cell := range token.ToList() {
 				if cell.Type != ArgNumber {
 					continue
 				}
-				summer += math.Pow((cell.Number-mean.Number)/stdDev.Number, 3)
+				z := (cell.Number - mean.Number) / stdDev.Number
+				summer += float64(z * z * z)
 				count++
 			}
 		}
@@ -19024,7 +19028,7 @@ func (fn *formulaFuncs) rate(nper, pmt, pv, fv, t, guess formulaArg) formulaArg 
 		p0 := pmt.Number * (t1 - 1)
 		f1 := fv.Number + t1*pv.Number + p0*rt/rate
 		n1 := nper.Number * t2 * pv.Number
-		n2 := p0 * rt / math.Pow(rate, 2)
+		n2 := p0 * rt / float64(rate*rate)
 		f2 := math.Nextafter(n1, n1) - math.Nextafter(n2, n2)
 		f3 := (nper.Number*pmt.Number*t2*rt + p0*t.Number) / rate
 		delta := f1 / (f2 + f3)
