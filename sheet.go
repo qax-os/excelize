@@ -13,6 +13,7 @@ package excelize
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -182,11 +183,8 @@ func (f *File) workSheetWriter() {
 			// reusing buffer
 			_ = encoder.Encode(sheet)
 			f.saveFileList(p.(string), replaceRelationshipsBytes(f.replaceNameSpaceBytes(p.(string), buffer.Bytes())))
-			_, ok := f.checked.Load(p.(string))
-			if ok {
-				f.Sheet.Delete(p.(string))
-				f.checked.Delete(p.(string))
-			}
+			f.Sheet.Delete(p.(string))
+			f.checked.Delete(p.(string))
 			buffer.Reset()
 		}
 		return true
@@ -512,6 +510,9 @@ func (f *File) getSheetMap() (map[string]string, error) {
 // getSheetXMLPath provides a function to get XML file path by given sheet
 // name.
 func (f *File) getSheetXMLPath(sheet string) (string, bool) {
+	if filePath, ok := f.sheetMap[sheet]; ok {
+		return filePath, true
+	}
 	var (
 		name string
 		ok   bool
@@ -1823,14 +1824,8 @@ func (f *File) SetDefinedName(definedName *DefinedName) error {
 		}
 	}
 	if wb.DefinedNames != nil {
-		for _, dn := range wb.DefinedNames.DefinedName {
-			var scope string
-			if dn.LocalSheetID != nil {
-				scope = f.GetSheetName(*dn.LocalSheetID)
-			}
-			if scope == definedName.Scope && dn.Name == definedName.Name {
-				return ErrDefinedNameDuplicate
-			}
+		if hasDefinedName(wb.DefinedNames.DefinedName, d) {
+			return ErrDefinedNameDuplicate
 		}
 		wb.DefinedNames.DefinedName = append(wb.DefinedNames.DefinedName, d)
 		return nil
@@ -1839,6 +1834,21 @@ func (f *File) SetDefinedName(definedName *DefinedName) error {
 		DefinedName: []xlsxDefinedName{d},
 	}
 	return nil
+}
+
+// hasDefinedName provides a function to check if a defined name with the same
+// name and scope as the given one already exists.
+func hasDefinedName(definedNames []xlsxDefinedName, d xlsxDefinedName) bool {
+	for _, dn := range definedNames {
+		if dn.Name != d.Name {
+			continue
+		}
+		if (dn.LocalSheetID == nil && d.LocalSheetID == nil) ||
+			(dn.LocalSheetID != nil && d.LocalSheetID != nil && *dn.LocalSheetID == *d.LocalSheetID) {
+			return true
+		}
+	}
+	return false
 }
 
 // DeleteDefinedName provides a function to delete the defined names of the
@@ -2014,59 +2024,58 @@ func (ws *xlsxWorksheet) insertPageBreak(cell string) error {
 	return err
 }
 
+// removeBrk remove all page breaks with the given ID from the breaks list,
+// and return the remaining breaks and the number of removed manual breaks.
+func removeBrk(ID int, brks []*xlsxBrk) ([]*xlsxBrk, int) {
+	var manual int
+	remain := make([]*xlsxBrk, 0, len(brks))
+	for _, brk := range brks {
+		if brk != nil && brk.ID == ID {
+			if brk.Man {
+				manual++
+			}
+			continue
+		}
+		remain = append(remain, brk)
+	}
+	return remain, manual
+}
+
 // RemovePageBreak remove a page break by given worksheet name and cell
 // reference.
 func (f *File) RemovePageBreak(sheet, cell string) error {
-	var (
-		ws       *xlsxWorksheet
-		row, col int
-		err      error
-	)
-	if ws, err = f.workSheetReader(sheet); err != nil {
+	ws, err := f.workSheetReader(sheet)
+	if err != nil {
 		return err
 	}
-	if col, row, err = CellNameToCoordinates(cell); err != nil {
+	col, row, err := CellNameToCoordinates(cell)
+	if err != nil {
 		return err
 	}
 	col--
 	row--
-	if col == row && col == 0 {
-		return err
-	}
-	removeBrk := func(ID int, brks []*xlsxBrk) []*xlsxBrk {
-		for i, brk := range brks {
-			if brk.ID == ID {
-				brks = append(brks[:i], brks[i+1:]...)
-			}
+	var manual int
+	if row != 0 && ws.RowBreaks != nil {
+		ws.RowBreaks.Brk, manual = removeBrk(row, ws.RowBreaks.Brk)
+		ws.RowBreaks.ManualBreakCount -= manual
+		if ws.RowBreaks.ManualBreakCount < 0 {
+			ws.RowBreaks.ManualBreakCount = 0
 		}
-		return brks
+		if ws.RowBreaks.Count = len(ws.RowBreaks.Brk); ws.RowBreaks.Count == 0 {
+			ws.RowBreaks = nil
+		}
 	}
-	if ws.RowBreaks == nil || ws.ColBreaks == nil {
-		return err
+	if col != 0 && ws.ColBreaks != nil {
+		ws.ColBreaks.Brk, manual = removeBrk(col, ws.ColBreaks.Brk)
+		ws.ColBreaks.ManualBreakCount -= manual
+		if ws.ColBreaks.ManualBreakCount < 0 {
+			ws.ColBreaks.ManualBreakCount = 0
+		}
+		if ws.ColBreaks.Count = len(ws.ColBreaks.Brk); ws.ColBreaks.Count == 0 {
+			ws.ColBreaks = nil
+		}
 	}
-	rowBrks := len(ws.RowBreaks.Brk)
-	colBrks := len(ws.ColBreaks.Brk)
-	if rowBrks > 0 && rowBrks == colBrks {
-		ws.RowBreaks.Brk = removeBrk(row, ws.RowBreaks.Brk)
-		ws.ColBreaks.Brk = removeBrk(col, ws.ColBreaks.Brk)
-		ws.RowBreaks.Count = len(ws.RowBreaks.Brk)
-		ws.ColBreaks.Count = len(ws.ColBreaks.Brk)
-		ws.RowBreaks.ManualBreakCount--
-		ws.ColBreaks.ManualBreakCount--
-		return err
-	}
-	if rowBrks > 0 && rowBrks > colBrks {
-		ws.RowBreaks.Brk = removeBrk(row, ws.RowBreaks.Brk)
-		ws.RowBreaks.Count = len(ws.RowBreaks.Brk)
-		ws.RowBreaks.ManualBreakCount--
-		return err
-	}
-	if colBrks > 0 && colBrks > rowBrks {
-		ws.ColBreaks.Brk = removeBrk(col, ws.ColBreaks.Brk)
-		ws.ColBreaks.Count = len(ws.ColBreaks.Brk)
-		ws.ColBreaks.ManualBreakCount--
-	}
-	return err
+	return nil
 }
 
 // relsReader provides a function to get the pointer to the structure
@@ -2259,15 +2268,20 @@ func (f *File) GetEmbeddedObjects(sheet string) ([]EmbeddedObject, error) {
 	}
 	drawingVMLTarget := f.getSheetRelationshipsTargetByID(sheet, ws.LegacyDrawing.RID)
 	drawingVML := "xl/drawings/" + path.Base(drawingVMLTarget)
+	sharedObjects := map[string]EmbeddedObject{}
 	for _, obj := range ws.OleObjects.OLEObject {
 		target := f.getSheetRelationshipsTargetByID(sheet, obj.RID)
-		content, ok := f.Pkg.Load("xl/embeddings/" + path.Base(target))
+		binPath := "xl/embeddings/" + path.Base(target)
+		object, ok := sharedObjects[binPath]
 		if !ok {
-			continue
-		}
-		object, err := getOLEObject(content.([]byte))
-		if err != nil {
-			return objects, err
+			content, ok := f.Pkg.Load(binPath)
+			if !ok {
+				continue
+			}
+			if object, err = getOLEObject(content.([]byte)); err != nil {
+				return objects, err
+			}
+			sharedObjects[binPath] = object
 		}
 		vmlOptions, err := f.getVMLShapeByID(drawingVML, obj.ShapeID)
 		if err != nil {
@@ -2303,7 +2317,7 @@ func (f *File) getVMLShapeByID(drawingVML string, shapeID int) (vmlOptions, erro
 	if vml == nil {
 		// Load exist VML shapes from xl/drawings/vmlDrawing%d.vml
 		d, err := f.decodeVMLDrawingReader(drawingVML)
-		if err != nil {
+		if err != nil || d == nil {
 			return vmlOptions, err
 		}
 		for _, sp := range d.Shape {
@@ -2312,6 +2326,7 @@ func (f *File) getVMLShapeByID(drawingVML string, shapeID int) (vmlOptions, erro
 			}
 			return extractVMLOptions(sp.Val)
 		}
+		return vmlOptions, nil
 	}
 	for _, sp := range vml.Shape {
 		if sp.ID != fmt.Sprintf("_x0000_s%d", shapeID) {
@@ -2344,42 +2359,40 @@ func getOLEObject(content []byte) (EmbeddedObject, error) {
 		return object, err
 	}
 	for entry, err := doc.Next(); err == nil; entry, err = doc.Next() {
-		if strings.HasSuffix(entry.Name, "Ole10Native") {
-			buf := make([]byte, entry.Size)
-			if _, _ = doc.Read(buf); len(buf) >= 10 {
-				offset := 4 + 2
-				labelStart := offset
-				for offset < len(buf) && buf[offset] != 0 {
-					offset++
-				}
-				if offset < len(buf) {
-					decoder := charmap.ISO8859_1.NewDecoder()
-					if filename, err := decoder.Bytes(buf[labelStart:offset]); err == nil {
-						object.Name = string(filename)
-					}
-					offset++
-					for offset < len(buf) && buf[offset] != 0 {
-						offset++
-					}
-					offset++
-					offset += (2 + 2 + 4)
-					for offset < len(buf) && buf[offset] != 0 {
-						offset++
-					}
-					offset++
-					if offset+4 <= len(buf) {
-						fileSize := int(buf[offset]) |
-							int(buf[offset+1])<<8 |
-							int(buf[offset+2])<<16 |
-							int(buf[offset+3])<<24
-						offset += 4
-						if offset+fileSize <= len(buf) {
-							object.File = buf[offset : offset+fileSize]
-						}
-					}
-				}
-			}
+		if !strings.HasSuffix(entry.Name, "Ole10Native") {
+			continue
 		}
+		if entry.Size < 0 || int64(len(content)) < entry.Size {
+			return object, ErrWorkbookFileFormat
+		}
+		buf := make([]byte, entry.Size)
+		if _, err := io.ReadFull(doc, buf); err != nil {
+			return object, err
+		}
+		if len(buf) < 10 {
+			break
+		}
+		label, rest, ok := bytes.Cut(buf[6:], []byte{0})
+		if !ok {
+			break
+		}
+		decoder := charmap.ISO8859_1.NewDecoder()
+		if filename, err := decoder.Bytes(label); err == nil {
+			object.Name = string(filename)
+		}
+		_, rest, ok = bytes.Cut(rest, []byte{0})
+		if !ok || len(rest) < 8 {
+			break
+		}
+		_, rest, ok = bytes.Cut(rest[8:], []byte{0})
+		if !ok || len(rest) < 4 {
+			break
+		}
+		fileSize := binary.LittleEndian.Uint32(rest)
+		if uint64(fileSize) <= uint64(len(rest)-4) {
+			object.File = rest[4 : 4+int(fileSize)]
+		}
+		break
 	}
 	return object, err
 }
@@ -2419,12 +2432,12 @@ func (f *File) addOLEObject(opts *EmbeddedObject) int {
 	return cnt
 }
 
-// AddEmbeddedObjects provides a function to add an embedded object to a
+// AddEmbeddedObject provides a function to add an embedded object to a
 // worksheet by given worksheet name, cell reference and embedded object
 // options. The embedded object is displayed as an icon in the worksheet. The
 // icon image must be provided by the user. Supported image types: BMP, EMF,
 // EMZ, GIF, JPEG, JPG, PNG, SVG, TIF, TIFF, WMF, and WMZ.
-func (f *File) AddEmbeddedObjects(sheet string, opts *EmbeddedObject) error {
+func (f *File) AddEmbeddedObject(sheet string, opts *EmbeddedObject) error {
 	if opts == nil {
 		return ErrParameterRequired
 	}

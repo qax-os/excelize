@@ -385,12 +385,12 @@ func TestReadBytes(t *testing.T) {
 }
 
 func TestUnzipToTemp(t *testing.T) {
-	assert.NoError(t, os.Setenv("TMPDIR", "test"))
-	defer func() {
-		assert.NoError(t, os.Unsetenv("TMPDIR"))
-	}()
-	assert.NoError(t, os.Chmod(os.TempDir(), 0o444))
-	f := NewFile()
+	tempDir := t.TempDir()
+	t.Cleanup(func() {
+		assert.NoError(t, os.Chmod(tempDir, 0o755))
+	})
+	assert.NoError(t, os.Chmod(tempDir, 0o444))
+	f := NewFile(Options{TmpDir: tempDir})
 	data := []byte("PK\x03\x040000000PK\x01\x0200000" +
 		"0000000000000000000\x00" +
 		"\x00\x00\x00\x00\x00000000000000PK\x01" +
@@ -411,7 +411,7 @@ func TestUnzipToTemp(t *testing.T) {
 
 	_, err = f.unzipToTemp(z.File[0])
 	require.Error(t, err)
-	assert.NoError(t, os.Chmod(os.TempDir(), 0o755))
+	assert.NoError(t, os.Chmod(tempDir, 0o755))
 
 	_, err = f.unzipToTemp(z.File[0])
 	assert.EqualError(t, err, "EOF")

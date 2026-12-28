@@ -36,6 +36,22 @@ func TestGetRows(t *testing.T) {
 	assert.Equal(t, ErrMaxRows, err)
 }
 
+func TestCellNamespaceDeclarations(t *testing.T) {
+	f := NewFile()
+	defer func() { assert.NoError(t, f.Close()) }()
+	f.Sheet.Delete("xl/worksheets/sheet1.xml")
+	f.Pkg.Store("xl/worksheets/sheet1.xml", fmt.Appendf(nil, `<worksheet xmlns="%s"><sheetData><row r="1"><c r="A1" xmlns:r="%s"><v>42</v></c><c xmlns:r="%s" r="B1" t="inlineStr"><is><t>hello</t></is></c></row></sheetData></worksheet>`, NameSpaceSpreadSheet.Value, SourceRelationship.Value, SourceRelationship.Value))
+
+	rows, err := f.GetRows("Sheet1")
+	assert.NoError(t, err)
+	assert.Equal(t, [][]string{{"42", "hello"}}, rows)
+	for cell, want := range map[string]string{"A1": "42", "B1": "hello"} {
+		value, err := f.GetCellValue("Sheet1", cell)
+		assert.NoError(t, err)
+		assert.Equal(t, want, value)
+	}
+}
+
 func TestRows(t *testing.T) {
 	const sheet2 = "Sheet2"
 	f, err := OpenFile(filepath.Join("test", "Book1.xlsx"))

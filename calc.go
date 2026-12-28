@@ -295,15 +295,14 @@ const (
 
 // formulaArg is the argument of a formula or function.
 type formulaArg struct {
-	SheetName            string
 	Number               float64
 	String               string
 	List                 []formulaArg
 	Matrix               [][]formulaArg
-	Boolean              bool
 	Error                string
-	Type                 ArgType
 	cellRefs, cellRanges *list.List
+	Type                 ArgType
+	Boolean              bool
 }
 
 // Value returns a string data type of the formula argument.
@@ -832,6 +831,7 @@ func (fn *formulaFuncs) implicitIntersect(arg formulaArg) formulaArg {
 //	TEXTAFTER
 //	TEXTBEFORE
 //	TEXTJOIN
+//	TEXTSPLIT
 //	TIME
 //	TIMEVALUE
 //	TINV
@@ -976,7 +976,7 @@ func getPriority(token efp.Token) (pri int) {
 
 // newNumberFormulaArg constructs a number formula argument.
 func newNumberFormulaArg(n float64) formulaArg {
-	if math.IsNaN(n) {
+	if math.IsNaN(n) || math.IsInf(n, 0) {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
 	if n == 0 {
@@ -1020,9 +1020,8 @@ func newEmptyFormulaArg() formulaArg {
 	return formulaArg{Type: ArgEmpty}
 }
 
-// evalInfixExp evaluate syntax analysis by given infix expression after
-// lexical analysis. Evaluate an infix expression containing formulas by
-// stacks:
+// infixEvalState holds the stacks and the array parsing state used while
+// evaluating an infix expression:
 //
 //	opd  - Operand
 //	opt  - Operator
@@ -1030,17 +1029,23 @@ func newEmptyFormulaArg() formulaArg {
 //	opfd - Operand of the operation formula
 //	opft - Operator of the operation formula
 //	args - Arguments list of the operation formula
+type infixEvalState struct {
+	inArray, inArrayRow             bool
+	formulaArray                    [][]formulaArg
+	formulaArrayRow                 []formulaArg
+	opdStack, optStack, opfStack    *Stack
+	opfdStack, opftStack, argsStack *Stack
+}
+
+// evalInfixExp evaluate syntax analysis by given infix expression after lexical
+// analysis. Evaluate an infix expression containing formulas by stacks.
 //
 // TODO: handle subtypes: Nothing, Text, Logical, Error, Concatenation, Intersection, Union
 func (f *File) evalInfixExp(ctx *calcContext, sheet, cell string, tokens []efp.Token) (formulaArg, error) {
-	var (
-		err                             error
-		inArray, inArrayRow             bool
-		formulaArray                    [][]formulaArg
-		formulaArrayRow                 []formulaArg
-		opdStack, optStack, opfStack    = NewStack(), NewStack(), NewStack()
-		opfdStack, opftStack, argsStack = NewStack(), NewStack(), NewStack()
-	)
+	s := &infixEvalState{
+		opdStack: NewStack(), optStack: NewStack(), opfStack: NewStack(),
+		opfdStack: NewStack(), opftStack: NewStack(), argsStack: NewStack(),
+	}
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
 		if token.TType == efp.TokenTypeUnknown {
@@ -1048,125 +1053,198 @@ func (f *File) evalInfixExp(ctx *calcContext, sheet, cell string, tokens []efp.T
 		}
 
 		// out of function stack
-		if opfStack.Len() == 0 {
-			if err = f.parseToken(ctx, sheet, token, opdStack, optStack); err != nil {
+		if s.opfStack.Len() == 0 {
+			if err := f.parseToken(ctx, sheet, token, s.opdStack, s.optStack); err != nil {
 				return newEmptyFormulaArg(), err
 			}
 		}
 
 		// function start
 		if isFunctionStartToken(token) {
-			if token.TValue == "ARRAY" {
-				inArray, formulaArray = true, [][]formulaArg{}
-				continue
+			switch token.TValue {
+			case "ARRAY":
+				s.inArray, s.formulaArray = true, [][]formulaArg{}
+			case "ARRAYROW":
+				s.inArrayRow, s.formulaArrayRow = true, []formulaArg{}
+				if s.opfStack.Len() > 0 {
+					s.opftStack.Push(token)
+				}
+			default:
+				s.opfStack.Push(token)
+				s.argsStack.Push(list.New().Init())
+				s.opftStack.Push(token) // to know which operators belong to a function use the function as a separator
 			}
-			if token.TValue == "ARRAYROW" {
-				inArrayRow, formulaArrayRow = true, []formulaArg{}
-				continue
-			}
-			opfStack.Push(token)
-			argsStack.Push(list.New().Init())
-			opftStack.Push(token) // to know which operators belong to a function use the function as a separator
 			continue
 		}
 
-		// in function stack, walk 2 token at once
-		if opfStack.Len() > 0 {
-			var nextToken efp.Token
+		// in function stack
+		if s.opfStack.Len() > 0 {
+			var prevToken, nextToken efp.Token
+			if i > 0 {
+				prevToken = tokens[i-1]
+			}
 			if i+1 < len(tokens) {
 				nextToken = tokens[i+1]
 			}
-
-			// current token is args or range, skip next token, order required: parse reference first
-			if token.TSubType == efp.TokenSubTypeRange {
-				if opftStack.Peek().(efp.Token) != opfStack.Peek().(efp.Token) {
-					refTo := f.getDefinedNameRefTo(token.TValue, sheet)
-					if refTo != "" {
-						token.TValue = refTo
-					}
-					// parse reference: must reference at here
-					result, err := f.parseReference(ctx, sheet, token.TValue)
-					if err != nil {
-						return result, err
-					}
-					opfdStack.Push(result)
-					continue
-				}
-				if nextToken.TType == efp.TokenTypeArgument || nextToken.TType == efp.TokenTypeFunction {
-					// parse reference: reference or range at here
-					refTo := f.getDefinedNameRefTo(token.TValue, sheet)
-					if refTo != "" {
-						token.TValue = refTo
-					}
-					result, err := f.parseReference(ctx, sheet, token.TValue)
-					if err != nil {
-						return result, err
-					}
-					// when current token is range, next token is argument and opfdStack not empty,
-					// should push value to opfdStack and continue
-					if nextToken.TType == efp.TokenTypeArgument && !opfdStack.Empty() {
-						opfdStack.Push(result)
-						continue
-					}
-					argsStack.Peek().(*list.List).PushBack(result)
-					continue
-				}
-			}
-
-			// check current token is opft
-			if err = f.parseToken(ctx, sheet, token, opfdStack, opftStack); err != nil {
-				return newEmptyFormulaArg(), err
-			}
-
-			// current token is arg
-			if token.TType == efp.TokenTypeArgument && !inArray {
-				for opftStack.Peek().(efp.Token) != opfStack.Peek().(efp.Token) {
-					// calculate trigger
-					topOpt := opftStack.Peek().(efp.Token)
-					if err := calculate(opfdStack, topOpt); err != nil {
-						opfdStack.Push(newErrorFormulaArg(err.Error(), err.Error()))
-					}
-					opftStack.Pop()
-				}
-				if !opfdStack.Empty() {
-					argsStack.Peek().(*list.List).PushBack(opfdStack.Pop().(formulaArg))
-				}
-				continue
-			}
-
-			if inArrayRow && isOperand(token) {
-				formulaArrayRow = append(formulaArrayRow, opfdStack.Pop().(formulaArg))
-				continue
-			}
-			if inArrayRow && isFunctionStopToken(token) {
-				formulaArray = append(formulaArray, formulaArrayRow)
-				inArrayRow = false
-				continue
-			}
-			if inArray && isFunctionStopToken(token) {
-				argsStack.Peek().(*list.List).PushBack(newMatrixFormulaArg(formulaArray))
-				inArray = false
-				continue
-			}
-			if errArg := f.evalInfixExpFunc(ctx, sheet, cell, token, nextToken, opfStack, opdStack, opftStack, opfdStack, argsStack); errArg.Type == ArgError {
-				return errArg, errors.New(errArg.Error)
+			if result, err := f.evalFuncStackToken(ctx, sheet, cell, prevToken, token, nextToken, s); err != nil {
+				return result, err
 			}
 		}
 	}
-	for optStack.Len() != 0 {
-		topOpt := optStack.Peek().(efp.Token)
-		if err = calculate(opdStack, topOpt); err != nil {
+	return s.finish()
+}
+
+// evalFuncStackToken evaluates a token that is inside a function. A non-nil
+// error means the evaluation of the whole expression should be aborted.
+func (f *File) evalFuncStackToken(ctx *calcContext, sheet, cell string, prevToken, token, nextToken efp.Token, s *infixEvalState) (formulaArg, error) {
+	// current token is args or range, skip next token, order required: parse reference first
+	if token.TSubType == efp.TokenSubTypeRange {
+		if handled, result, err := f.evalRangeToken(ctx, sheet, token, nextToken, s); handled {
+			return result, err
+		}
+	}
+
+	// check current token is opft
+	if err := f.parseToken(ctx, sheet, token, s.opfdStack, s.opftStack); err != nil {
+		return newEmptyFormulaArg(), err
+	}
+
+	// current token is arg
+	if token.TType == efp.TokenTypeArgument && !s.inArray {
+		if isFunctionStartToken(prevToken) || prevToken.TType == efp.TokenTypeArgument {
+			s.opfdStack.Push(newEmptyFormulaArg())
+		}
+		for s.opftStack.Peek().(efp.Token) != s.opfStack.Peek().(efp.Token) {
+			// calculate trigger
+			topOpt := s.opftStack.Peek().(efp.Token)
+			if err := calculate(s.opfdStack, topOpt); err != nil {
+				s.opfdStack.Push(newErrorFormulaArg(err.Error(), err.Error()))
+			}
+			s.opftStack.Pop()
+		}
+		if !s.opfdStack.Empty() {
+			s.argsStack.Peek().(*list.List).PushBack(s.opfdStack.Pop().(formulaArg))
+		}
+		return newEmptyFormulaArg(), nil
+	}
+
+	// current token belongs to an array constant
+	if s.collectArrayToken(token) {
+		return newEmptyFormulaArg(), nil
+	}
+	if isFunctionStopToken(token) && prevToken.TType == efp.TokenTypeArgument {
+		s.opfdStack.Push(newEmptyFormulaArg())
+	}
+	if errArg := f.evalInfixExpFunc(ctx, sheet, cell, token, nextToken, s.opfStack, s.opdStack, s.opftStack, s.opfdStack, s.argsStack); errArg.Type == ArgError {
+		return errArg, errors.New(errArg.Error)
+	}
+	return newEmptyFormulaArg(), nil
+}
+
+// evalRangeToken resolves a reference or range token inside a function and
+// pushes the value onto the proper stack. The first returned value reports
+// whether the token has been consumed, if not, the caller continues to process
+// it as a regular token.
+func (f *File) evalRangeToken(ctx *calcContext, sheet string, token, nextToken efp.Token, s *infixEvalState) (bool, formulaArg, error) {
+	if s.opftStack.Peek().(efp.Token) != s.opfStack.Peek().(efp.Token) {
+		// parse reference: must reference at here
+		result, err := f.resolveRangeToken(ctx, sheet, token)
+		if err != nil {
+			return true, result, err
+		}
+		s.opfdStack.Push(result)
+		return true, result, nil
+	}
+	if nextToken.TType != efp.TokenTypeArgument && nextToken.TType != efp.TokenTypeFunction {
+		return false, formulaArg{}, nil
+	}
+	// parse reference: reference or range at here
+	result, err := f.resolveRangeToken(ctx, sheet, token)
+	if err != nil {
+		return true, result, err
+	}
+	// when current token is range, next token is argument and opfdStack not empty,
+	// should push value to opfdStack and continue
+	if nextToken.TType == efp.TokenTypeArgument && !s.opfdStack.Empty() {
+		s.opfdStack.Push(result)
+		return true, result, nil
+	}
+	s.argsStack.Peek().(*list.List).PushBack(result)
+	return true, result, nil
+}
+
+// resolveRangeToken replaces the defined name in the given range token by its
+// reference and parses the reference.
+func (f *File) resolveRangeToken(ctx *calcContext, sheet string, token efp.Token) (formulaArg, error) {
+	if refTo := f.getDefinedNameRefTo(token.TValue, sheet); refTo != "" {
+		token.TValue = refTo
+	}
+	return f.parseReference(ctx, sheet, token.TValue)
+}
+
+// flushArrayElement evaluates any pending operators for the current array
+// constant element (up to the ARRAYROW separator) and appends the resulting
+// operand to the current row.
+func (s *infixEvalState) flushArrayElement() {
+	for !s.opftStack.Empty() {
+		topOpt := s.opftStack.Peek().(efp.Token)
+		if isFunctionStartToken(topOpt) && topOpt.TValue == "ARRAYROW" {
+			break
+		}
+		if err := calculate(s.opfdStack, topOpt); err != nil {
+			s.opfdStack.Push(newErrorFormulaArg(err.Error(), err.Error()))
+		}
+		s.opftStack.Pop()
+	}
+	if !s.opfdStack.Empty() {
+		s.formulaArrayRow = append(s.formulaArrayRow, s.opfdStack.Pop().(formulaArg))
+	}
+}
+
+// collectArrayToken collects the token of an array constant: an argument
+// separator flushes the current element, the end of a row flushes the last
+// element and appends the row to the array, and the end of the array pushes
+// the matrix to the argument list. It returns false if the token does not
+// belong to an array constant.
+func (s *infixEvalState) collectArrayToken(token efp.Token) bool {
+	switch {
+	case s.inArrayRow && token.TType == efp.TokenTypeArgument:
+		s.flushArrayElement()
+	case s.inArrayRow && isFunctionStopToken(token):
+		s.flushArrayElement()
+		if !s.opftStack.Empty() {
+			if topOpt := s.opftStack.Peek().(efp.Token); isFunctionStartToken(topOpt) && topOpt.TValue == "ARRAYROW" {
+				s.opftStack.Pop()
+			}
+		}
+		s.formulaArray = append(s.formulaArray, s.formulaArrayRow)
+		s.inArrayRow = false
+	case s.inArray && isFunctionStopToken(token):
+		s.argsStack.Peek().(*list.List).PushBack(newMatrixFormulaArg(s.formulaArray))
+		s.inArray = false
+	default:
+		return false
+	}
+	return true
+}
+
+// finish calculates the remaining operators outside of any function and returns
+// the final result of the expression.
+func (s *infixEvalState) finish() (formulaArg, error) {
+	for s.optStack.Len() != 0 {
+		topOpt := s.optStack.Peek().(efp.Token)
+		if err := calculate(s.opdStack, topOpt); err != nil {
 			return newErrorFormulaArg(err.Error(), err.Error()), err
 		}
-		optStack.Pop()
+		s.optStack.Pop()
 	}
-	if opdStack.Len() == 0 {
+	if s.opdStack.Len() == 0 {
 		return newEmptyFormulaArg(), ErrInvalidFormula
 	}
-	if result := opdStack.Peek().(formulaArg); result.Type == ArgError {
+	if result := s.opdStack.Peek().(formulaArg); result.Type == ArgError {
 		return result, errors.New(result.Error)
 	}
-	return opdStack.Peek().(formulaArg), err
+	return s.opdStack.Peek().(formulaArg), nil
 }
 
 // evalInfixExpFunc evaluate formula function in the infix expression.
@@ -1826,22 +1904,10 @@ func (f *File) cellResolver(ctx *calcContext, sheet, cell string) (formulaArg, e
 	if cached, ok := f.formulaArgCache.Load(ref); ok {
 		return cached.(formulaArg), err
 	}
-
 	if formula, _ := f.getCellFormula(sheet, cell, true); len(formula) != 0 {
-		ctx.mu.Lock()
-		if ctx.entry != ref {
-			if ctx.iterations[ref] <= f.options.MaxCalcIterations {
-				ctx.iterations[ref]++
-				ctx.mu.Unlock()
-				arg, _ = f.calcCellValue(ctx, sheet, cell)
-				ctx.iterationsCache[ref] = arg
-				f.formulaArgCache.Store(ref, arg)
-				return arg, nil
-			}
-			ctx.mu.Unlock()
-			return ctx.iterationsCache[ref], nil
+		if arg, ok := f.resolveFormulaCell(ctx, sheet, cell, ref); ok {
+			return arg, nil
 		}
-		ctx.mu.Unlock()
 	}
 	if value, err = f.GetCellValue(sheet, cell, Options{RawCellValue: true}); err != nil {
 		return arg, err
@@ -1875,6 +1941,34 @@ func (f *File) cellResolver(ctx *calcContext, sheet, cell string) (formulaArg, e
 	return arg, err
 }
 
+// resolveFormulaCell calculates the value of a cell which contains a formula,
+// with the iteration limit of the calculation context taken into account. The
+// second returned value reports whether the cell has been resolved, it is
+// false when the cell is the entry of the calculation, and the caller should
+// read the cell value instead.
+func (f *File) resolveFormulaCell(ctx *calcContext, sheet, cell, ref string) (formulaArg, bool) {
+	ctx.mu.Lock()
+	if ctx.entry == ref {
+		ctx.mu.Unlock()
+		return formulaArg{}, false
+	}
+	if ctx.iterations[ref] > f.options.MaxCalcIterations {
+		ctx.mu.Unlock()
+		return ctx.iterationsCache[ref], true
+	}
+	ctx.iterations[ref]++
+	ctx.mu.Unlock()
+	arg, _ := f.calcCellValue(ctx, sheet, cell)
+	if arg.Type == ArgMatrix {
+		if values := arg.ToList(); len(values) > 0 {
+			arg = values[0]
+		}
+	}
+	ctx.iterationsCache[ref] = arg
+	f.formulaArgCache.Store(ref, arg)
+	return arg, true
+}
+
 // rangeResolver extract value as string from given reference and range list.
 // This function will not ignore the empty cell. For example, A1:A2:A2:B3 will
 // be reference A1:B3.
@@ -1904,62 +1998,12 @@ func (f *File) rangeResolver(ctx *calcContext, cellRefs, cellRanges *list.List) 
 	// extract value from ranges
 	if cellRanges.Len() > 0 {
 		arg.Type = ArgMatrix
-
 		var ws *xlsxWorksheet
-		ws, err = f.workSheetReader(sheet)
-		if err != nil {
+		if ws, err = f.workSheetReader(sheet); err != nil {
 			return
 		}
-
-		// Detect whole column/row reference, limit to actual data range
-		if valueRange[1] == TotalRows {
-			actualMaxRow := 0
-			for _, rowData := range ws.SheetData.Row {
-				if rowData.R > actualMaxRow {
-					actualMaxRow = rowData.R
-				}
-			}
-			if actualMaxRow > 0 && actualMaxRow < TotalRows {
-				valueRange[1] = actualMaxRow
-			}
-		}
-		if valueRange[3] == MaxColumns {
-			actualMaxCol := 0
-			for _, rowData := range ws.SheetData.Row {
-				for _, cell := range rowData.C {
-					col, _, err := CellNameToCoordinates(cell.R)
-					if err == nil && col > actualMaxCol {
-						actualMaxCol = col
-					}
-				}
-			}
-			if actualMaxCol > 0 && actualMaxCol < MaxColumns {
-				valueRange[3] = actualMaxCol
-			}
-		}
-
-		for row := valueRange[0]; row <= valueRange[1]; row++ {
-			colMax := 0
-			if 0 < row && row <= len(ws.SheetData.Row) {
-				rowData := &ws.SheetData.Row[row-1]
-				colMax = min(valueRange[3], len(rowData.C))
-			}
-			var matrixRow []formulaArg
-			for col := valueRange[2]; col <= valueRange[3]; col++ {
-				value := newEmptyFormulaArg()
-				if col <= colMax {
-					var cell string
-					if cell, err = CoordinatesToCellName(col, row); err != nil {
-						return
-					}
-					if value, err = f.cellResolver(ctx, sheet, cell); err != nil {
-						return
-					}
-				}
-				matrixRow = append(matrixRow, value)
-			}
-			arg.Matrix = append(arg.Matrix, matrixRow)
-		}
+		resolveValueRange(ws, valueRange)
+		arg.Matrix, err = f.resolveRangeMatrix(ctx, ws, sheet, valueRange)
 		return
 	}
 	// extract value from references
@@ -1975,6 +2019,65 @@ func (f *File) rangeResolver(ctx *calcContext, cellRefs, cellRanges *list.List) 
 		arg.cellRefs, arg.cellRanges = cellRefs, cellRanges
 	}
 	return
+}
+
+// resolveValueRange detects whole column/row reference, and resolves the value
+// range to the actual data range of the worksheet.
+func resolveValueRange(ws *xlsxWorksheet, valueRange []int) {
+	if valueRange[1] == TotalRows {
+		actualMaxRow := 0
+		for _, rowData := range ws.SheetData.Row {
+			if rowData.R > actualMaxRow {
+				actualMaxRow = rowData.R
+			}
+		}
+		if actualMaxRow > 0 && actualMaxRow < TotalRows {
+			valueRange[1] = actualMaxRow
+		}
+	}
+	if valueRange[3] == MaxColumns {
+		actualMaxCol := 0
+		for _, rowData := range ws.SheetData.Row {
+			for _, cell := range rowData.C {
+				col, _, err := CellNameToCoordinates(cell.R)
+				if err == nil && col > actualMaxCol {
+					actualMaxCol = col
+				}
+			}
+		}
+		if actualMaxCol > 0 && actualMaxCol < MaxColumns {
+			valueRange[3] = actualMaxCol
+		}
+	}
+}
+
+// resolveRangeMatrix resolves the cell values in the given value range as a
+// matrix. Cells beyond the data of a row are treated as empty cells. If an
+// error occurs, the rows resolved so far are returned together with the error.
+func (f *File) resolveRangeMatrix(ctx *calcContext, ws *xlsxWorksheet, sheet string, valueRange []int) ([][]formulaArg, error) {
+	var matrix [][]formulaArg
+	for row := valueRange[0]; row <= valueRange[1]; row++ {
+		colMax := 0
+		if 0 < row && row <= len(ws.SheetData.Row) {
+			colMax = min(valueRange[3], len(ws.SheetData.Row[row-1].C))
+		}
+		var matrixRow []formulaArg
+		for col := valueRange[2]; col <= valueRange[3]; col++ {
+			value := newEmptyFormulaArg()
+			if col <= colMax {
+				cell, err := CoordinatesToCellName(col, row)
+				if err != nil {
+					return matrix, err
+				}
+				if value, err = f.cellResolver(ctx, sheet, cell); err != nil {
+					return matrix, err
+				}
+			}
+			matrixRow = append(matrixRow, value)
+		}
+		matrix = append(matrix, matrixRow)
+	}
+	return matrix, nil
 }
 
 // callFuncByName calls the no error or only error return function with
@@ -3397,8 +3500,8 @@ func (fn *formulaFuncs) IMCOS(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(cmplx.Cos(inumber), value[len(value)-1:]))
 }
 
-// IMCOSH function returns the hyperbolic cosine of a supplied complex number. The syntax
-// of the function is:
+// IMCOSH function returns the hyperbolic cosine of a supplied complex number.
+// The syntax of the function is:
 //
 //	IMCOSH(inumber)
 func (fn *formulaFuncs) IMCOSH(argsList *list.List) formulaArg {
@@ -3531,8 +3634,8 @@ func (fn *formulaFuncs) IMLN(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(num, value[len(value)-1:]))
 }
 
-// IMLOG10 function returns the common (base 10) logarithm of a supplied
-// complex number. The syntax of the function is:
+// IMLOG10 function returns the common (base 10) logarithm of a supplied complex
+// number. The syntax of the function is:
 //
 //	IMLOG10(inumber)
 func (fn *formulaFuncs) IMLOG10(argsList *list.List) formulaArg {
@@ -3551,8 +3654,8 @@ func (fn *formulaFuncs) IMLOG10(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(num, value[len(value)-1:]))
 }
 
-// IMLOG2 function calculates the base 2 logarithm of a supplied complex
-// number. The syntax of the function is:
+// IMLOG2 function calculates the base 2 logarithm of a supplied complex number.
+// The syntax of the function is:
 //
 //	IMLOG2(inumber)
 func (fn *formulaFuncs) IMLOG2(argsList *list.List) formulaArg {
@@ -3571,8 +3674,8 @@ func (fn *formulaFuncs) IMLOG2(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(num/cmplx.Log(2), value[len(value)-1:]))
 }
 
-// IMPOWER function returns a supplied complex number, raised to a given
-// power. The syntax of the function is:
+// IMPOWER function returns a supplied complex number, raised to a given power.
+// The syntax of the function is:
 //
 //	IMPOWER(inumber,number)
 func (fn *formulaFuncs) IMPOWER(argsList *list.List) formulaArg {
@@ -3705,8 +3808,8 @@ func (fn *formulaFuncs) IMSIN(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(cmplx.Sin(inumber), value[len(value)-1:]))
 }
 
-// IMSINH function returns the hyperbolic sine of a supplied complex number.
-// The syntax of the function is:
+// IMSINH function returns the hyperbolic sine of a supplied complex number. The
+// syntax of the function is:
 //
 //	IMSINH(inumber)
 func (fn *formulaFuncs) IMSINH(argsList *list.List) formulaArg {
@@ -3763,8 +3866,8 @@ func (fn *formulaFuncs) IMSUB(argsList *list.List) formulaArg {
 	return newStringFormulaArg(cmplx2str(i1-i2, "i"))
 }
 
-// IMSUM function calculates the sum of two or more complex numbers. The
-// syntax of the function is:
+// IMSUM function calculates the sum of two or more complex numbers. The syntax
+// of the function is:
 //
 //	IMSUM(inumber1,inumber2,...)
 func (fn *formulaFuncs) IMSUM(argsList *list.List) formulaArg {
@@ -3895,8 +3998,8 @@ func (fn *formulaFuncs) ABS(argsList *list.List) formulaArg {
 }
 
 // ACOS function calculates the arccosine (i.e. the inverse cosine) of a given
-// number, and returns an angle, in radians, between 0 and π. The syntax of
-// the function is:
+// number, and returns an angle, in radians, between 0 and π. The syntax of the
+// function is:
 //
 //	ACOS(number)
 func (fn *formulaFuncs) ACOS(argsList *list.List) formulaArg {
@@ -4137,6 +4240,9 @@ func (fn *formulaFuncs) ATAN2(argsList *list.List) formulaArg {
 	if y.Type == ArgError {
 		return y
 	}
+	if x.Number == 0 && y.Number == 0 {
+		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
+	}
 	return newNumberFormulaArg(math.Atan2(x.Number, y.Number))
 }
 
@@ -4167,6 +4273,9 @@ func (fn *formulaFuncs) BASE(argsList *list.List) formulaArg {
 	if argsList.Len() > 2 {
 		if minLength, err = strconv.Atoi(argsList.Back().Value.(formulaArg).Value()); err != nil {
 			return newErrorFormulaArg(formulaErrorVALUE, err.Error())
+		}
+		if minLength < 0 || minLength > MaxFieldLength {
+			return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 		}
 	}
 	result := strconv.FormatInt(int64(number.Number), int(radix.Number))
@@ -5267,10 +5376,14 @@ func (fn *formulaFuncs) MUNIT(argsList *list.List) (result formulaArg) {
 	if dimension.Type == ArgError || dimension.Number < 0 {
 		return newErrorFormulaArg(formulaErrorVALUE, dimension.Error)
 	}
-	matrix := make([][]formulaArg, 0, int(dimension.Number))
-	for i := 0; i < int(dimension.Number); i++ {
-		row := make([]formulaArg, int(dimension.Number))
-		for j := 0; j < int(dimension.Number); j++ {
+	if math.Trunc(dimension.Number) > MaxColumns {
+		return newErrorFormulaArg(formulaErrorVALUE, fmt.Sprintf("MUNIT function dimension exceeds %d", MaxColumns))
+	}
+	n := int(dimension.Number)
+	matrix := make([][]formulaArg, 0, n)
+	for i := 0; i < n; i++ {
+		row := make([]formulaArg, n)
+		for j := 0; j < n; j++ {
 			if i == j {
 				row[j] = newNumberFormulaArg(1.0)
 			} else {
@@ -5295,7 +5408,7 @@ func (fn *formulaFuncs) ODD(argsList *list.List) formulaArg {
 	if number.Type == ArgError {
 		return number
 	}
-	if number.Number == 0 {
+	if number.Number >= 0 && number.Number < 1 {
 		return newNumberFormulaArg(1)
 	}
 	sign := math.Signbit(number.Number)
@@ -5573,43 +5686,48 @@ func (fn *formulaFuncs) ROMAN(argsList *list.List) formulaArg {
 	if argsList.Len() > 2 {
 		return newErrorFormulaArg(formulaErrorVALUE, "ROMAN allows at most 2 arguments")
 	}
-	var form int
 	number := argsList.Front().Value.(formulaArg).ToNumber()
 	if number.Type == ArgError {
 		return number
 	}
-	if argsList.Len() > 1 {
-		f := argsList.Back().Value.(formulaArg).ToNumber()
-		if f.Type == ArgError {
-			return f
-		}
-		form = int(f.Number)
-		if form < 0 {
-			form = 0
-		} else if form > 4 {
-			form = 4
-		}
+	if number.Number == 0 {
+		return newEmptyFormulaArg()
 	}
-	decimalTable := romanTable[0]
-	switch form {
-	case 1:
-		decimalTable = romanTable[1]
-	case 2:
-		decimalTable = romanTable[2]
-	case 3:
-		decimalTable = romanTable[3]
-	case 4:
-		decimalTable = romanTable[4]
+	if number.Number < 0 || number.Number > 3999 {
+		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+	}
+	form, errArg := romanForm(argsList)
+	if errArg.Type == ArgError {
+		return errArg
 	}
 	val := math.Trunc(number.Number)
 	buf := bytes.Buffer{}
-	for _, r := range decimalTable {
+	for _, r := range romanTable[form] {
 		for val >= r.n {
 			buf.WriteString(r.s)
 			val -= r.n
 		}
 	}
 	return newStringFormulaArg(buf.String())
+}
+
+// romanForm gets the optional form argument of the ROMAN function, the form
+// is restricted to the range of 0 to 4. The default form is 0.
+func romanForm(argsList *list.List) (int, formulaArg) {
+	if argsList.Len() < 2 {
+		return 0, newEmptyFormulaArg()
+	}
+	f := argsList.Back().Value.(formulaArg).ToNumber()
+	if f.Type == ArgError {
+		return 0, f
+	}
+	form := int(f.Number)
+	if form < 0 {
+		form = 0
+	} else if form > 4 {
+		form = 4
+	}
+	return form, newEmptyFormulaArg()
 }
 
 type roundMode byte
@@ -5717,7 +5835,7 @@ func (fn *formulaFuncs) SEC(argsList *list.List) formulaArg {
 	if number.Type == ArgError {
 		return number
 	}
-	return newNumberFormulaArg(math.Cos(number.Number))
+	return newNumberFormulaArg(1 / math.Cos(number.Number))
 }
 
 // SECH function calculates the hyperbolic secant (sech) of a supplied angle.
@@ -6413,8 +6531,7 @@ func (fn *formulaFuncs) TRUNC(argsList *list.List) formulaArg {
 	if argsList.Len() == 0 {
 		return newErrorFormulaArg(formulaErrorVALUE, "TRUNC requires at least 1 argument")
 	}
-	var digits, adjust, rtrim float64
-	var err error
+	var digits float64
 	number := argsList.Front().Value.(formulaArg).ToNumber()
 	if number.Type == ArgError {
 		return number
@@ -6427,17 +6544,40 @@ func (fn *formulaFuncs) TRUNC(argsList *list.List) formulaArg {
 		digits = d.Number
 		digits = math.Floor(digits)
 	}
-	adjust = math.Pow(10, digits)
-	x := int((math.Abs(number.Number) - math.Abs(float64(int(number.Number)))) * adjust)
-	if x != 0 {
-		if rtrim, err = strconv.ParseFloat(strings.TrimRight(strconv.Itoa(x), "0"), 64); err != nil {
-			return newErrorFormulaArg(formulaErrorVALUE, err.Error())
-		}
+	return newNumberFormulaArg(truncDecimal(number.Number, digits))
+}
+
+// truncDecimal truncates the number to the given number of decimal digits
+// (or tens, hundreds, ... for negative digits) without rounding. It cuts the
+// shortest decimal representation of the number, so neither binary floating
+// point error (0.29 * 100 is 28.999999999999996) nor integer overflow for
+// numbers beyond the range of int changes the result.
+func truncDecimal(number, digits float64) float64 {
+	if number == 0 || math.IsInf(number, 0) || math.IsNaN(number) {
+		return number
 	}
-	if (digits > 0) && (rtrim < adjust/10) {
-		return newNumberFormulaArg(number.Number)
+	if digits > 324 {
+		digits = 324
+	} else if digits < -324 {
+		digits = -324
 	}
-	return newNumberFormulaArg(float64(int(number.Number*adjust)) / adjust)
+	text := strconv.FormatFloat(number, 'e', -1, 64)
+	mantissa, exponent, _ := strings.Cut(text, "e")
+	exp, _ := strconv.Atoi(exponent)
+	sign := ""
+	if mantissa[0] == '-' {
+		sign, mantissa = "-", mantissa[1:]
+	}
+	sig := strings.Replace(mantissa, ".", "", 1)
+	keep := exp + 1 + int(digits)
+	if keep <= 0 {
+		return 0
+	}
+	if keep < len(sig) {
+		sig = sig[:keep]
+	}
+	result, _ := strconv.ParseFloat(fmt.Sprintf("%s0.%se%d", sign, sig, exp+1), 64)
+	return result
 }
 
 // Statistical Functions
@@ -7530,7 +7670,11 @@ func (fn *formulaFuncs) CHIINV(argsList *list.List) formulaArg {
 	if deg.Number < 1 {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(gammainv(1-probability.Number, 0.5*deg.Number, 2.0))
+	return newNumberFormulaArg(calcIterateInverse(calcInverseIterator{
+		name: "CHIINV",
+		fp:   probability.Number,
+		fDF:  deg.Number,
+	}, deg.Number/2, deg.Number))
 }
 
 // CHITEST function uses the chi-square test to calculate the probability that
@@ -7685,14 +7829,63 @@ func getLogGamma(fZ float64) float64 {
 	return getLogGammaHelper(fZ+2) - math.Log(fZ+1) - math.Log(fZ)
 }
 
+// getGammaFactor returns x^a * exp(-x) / Gamma(a), avoiding catastrophic
+// cancellation in a*ln(x) - x - ln(Gamma(a)) for large a.
+func getGammaFactor(fA, fX float64) float64 {
+	if fA < 10 {
+		return math.Exp(math.FMA(fA, math.Log(fX), -fX) - getLogGamma(fA))
+	}
+	t := (fX - fA) / fA
+	var lnPow float64
+	if math.Abs(t) <= 0.5 {
+		u := (fX - fA) / (fX + fA)
+		u2 := u * u
+		s, term := 0.0, u*u2
+		for k := 3.0; ; k += 2 {
+			add := term / k
+			s += add
+			if math.Abs(add) <= math.Abs(s)*1e-17 {
+				break
+			}
+			term *= u2
+		}
+		lnPow = fA * (-t*t/(2+t) + 2*s)
+	} else {
+		lnPow = fA * (math.Log(fX/fA) - t)
+	}
+	invA := 1 / fA
+	invA2 := invA * invA
+	stirling := invA * (1.0/12.0 - invA2*(1.0/360.0-invA2*(1.0/1260.0-invA2*(1.0/1680.0-invA2*(1.0/1188.0-invA2*(691.0/360360.0-invA2/156.0))))))
+	return math.Sqrt(fA/(2*math.Pi)) * math.Exp(lnPow-stirling)
+}
+
 // getLowRegIGamma returns lower regularized incomplete gamma function.
 func getLowRegIGamma(fA, fX float64) float64 {
-	lnFactor := math.FMA(fA, math.Log(fX), -fX) - getLogGamma(fA)
-	factor := math.Exp(lnFactor)
+	factor := getGammaFactor(fA, fX)
 	if fX > fA+1 {
 		return 1 - factor*getGammaContFraction(fA, fX)
 	}
 	return factor * getGammaSeries(fA, fX)
+}
+
+// getUpRegIGamma returns upper regularized incomplete gamma function.
+func getUpRegIGamma(fA, fX float64) float64 {
+	factor := getGammaFactor(fA, fX)
+	if fX > fA+1 {
+		return factor * getGammaContFraction(fA, fX)
+	}
+	return 1 - factor*getGammaSeries(fA, fX)
+}
+
+// getChiSqDistRT returns right tail for the Chi-Square distribution.
+func getChiSqDistRT(fX, fDF float64) float64 {
+	if fX <= 0 {
+		return 1
+	}
+	if fDF == 1 {
+		return math.Erfc(math.Sqrt(fX / 2))
+	}
+	return getUpRegIGamma(fDF/2, fX/2)
 }
 
 // getChiSqDistCDF returns left tail for the Chi-Square distribution.
@@ -7710,7 +7903,7 @@ func getChiSqDistCDF(fX, fDF float64) float64 {
 // Chi-Square distribution.
 func getChiSqDistPDF(fX, fDF float64) float64 {
 	if fDF*fX > 1391000 {
-		return math.Exp((0.5*fDF-1)*math.Log(fX*0.5) - 0.5*fX - math.Log(2) - getLogGamma(0.5*fDF))
+		return getGammaFactor(0.5*fDF, 0.5*fX) / fX
 	}
 	var fCount, fValue float64
 	if math.Mod(fDF, 2) < 0.5 {
@@ -7802,8 +7995,13 @@ type calcInverseIterator struct {
 
 // callBack implements the callback function for the inverse iterator.
 func (iterator *calcInverseIterator) callBack(x float64) float64 {
-	if iterator.name == "CHISQ.INV" {
+	switch iterator.name {
+	case "CHISQ.INV":
 		return iterator.fp - getChiSqDistCDF(x, iterator.fDF)
+	case "CHIINV":
+		return getChiSqDistRT(x, iterator.fDF) - iterator.fp
+	case "GAMMA.INV":
+		return iterator.fp - getLowRegIGamma(iterator.fDF, x)
 	}
 	return iterator.fp - getTDist(x, iterator.fDF, iterator.nT)
 }
@@ -7850,8 +8048,7 @@ func inverseQuadraticInterpolation(iterator calcInverseIterator, fAx, fAy, fBx, 
 func calcIterateInverse(iterator calcInverseIterator, fAx, fBx float64) float64 {
 	fAy, fBy := iterator.callBack(fAx), iterator.callBack(fBx)
 	var fTemp float64
-	var nCount int
-	for nCount = 0; nCount < 1000 && !hasChangeOfSign(fAy, fBy); nCount++ {
+	for nCount := 0; nCount < 1000 && fAy != 0 && fBy != 0 && !hasChangeOfSign(fAy, fBy); nCount++ {
 		if math.Abs(fAy) <= math.Abs(fBy) {
 			fTemp = fAx
 			fAx += 2 * (fAx - fBx)
@@ -7869,8 +8066,11 @@ func calcIterateInverse(iterator calcInverseIterator, fAx, fBx float64) float64 
 			fBy = iterator.callBack(fBx)
 		}
 	}
-	if fAy == 0 || fBy == 0 {
-		return 0
+	if fAy == 0 {
+		return fAx
+	}
+	if fBy == 0 {
+		return fBx
 	}
 	return inverseQuadraticInterpolation(iterator, fAx, fAy, fBx, fBy)
 }
@@ -8483,10 +8683,14 @@ func (fn *formulaFuncs) GAMMA(argsList *list.List) formulaArg {
 	if number.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "GAMMA requires 1 numeric argument")
 	}
-	if number.Number <= 0 {
-		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	if number.Number <= 0 && number.Number == math.Floor(number.Number) {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(math.Gamma(number.Number))
+	gamma := math.Gamma(number.Number)
+	if math.IsInf(gamma, 0) || math.IsNaN(gamma) {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	return newNumberFormulaArg(gamma)
 }
 
 // GAMMAdotDIST function returns the Gamma Distribution, which is frequently
@@ -8538,30 +8742,14 @@ func (fn *formulaFuncs) GAMMADIST(argsList *list.List) formulaArg {
 // gammainv returns the inverse of the Gamma distribution for the specified
 // value.
 func gammainv(probability, alpha, beta float64) float64 {
-	xLo, xHi := 0.0, alpha*beta*5
-	dx, x, xNew, result := 1024.0, 1.0, 1.0, 0.0
-	for i := 0; math.Abs(dx) > 8.88e-016 && i <= 256; i++ {
-		result = incompleteGamma(alpha, x/beta) / math.Gamma(alpha)
-		e := result - probability
-		if e == 0 {
-			dx = 0
-		} else if e < 0 {
-			xLo = x
-		} else {
-			xHi = x
-		}
-		pdf := (1 / (math.Pow(beta, alpha) * math.Gamma(alpha))) * math.Pow(x, alpha-1) * math.Exp(0-(x/beta))
-		if pdf != 0 {
-			dx = e / pdf
-			xNew = x - dx
-		}
-		if xNew < xLo || xNew > xHi || pdf == 0 {
-			xNew = (xLo + xHi) / 2
-			dx = xNew - x
-		}
-		x = xNew
+	if probability == 0 {
+		return 0
 	}
-	return x
+	return beta * calcIterateInverse(calcInverseIterator{
+		name: "GAMMA.INV",
+		fp:   probability,
+		fDF:  alpha,
+	}, alpha/2, alpha)
 }
 
 // GAMMAdotINV function returns the inverse of the Gamma Cumulative
@@ -8615,9 +8803,9 @@ func (fn *formulaFuncs) GAMMALN(argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorVALUE, "GAMMALN requires 1 numeric argument")
 	}
 	if x.Number <= 0 {
-		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(math.Log(math.Gamma(x.Number)))
+	return newNumberFormulaArg(getLogGamma(x.Number))
 }
 
 // GAMMALNdotPRECISE function returns the natural logarithm of the Gamma
@@ -9379,9 +9567,23 @@ func (fn *formulaFuncs) HARMEAN(argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorVALUE, "HARMEAN requires at least 1 argument")
 	}
 	if minVal := fn.MIN(argsList); minVal.Number < 0 {
-		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	number, val, cnt := 0.0, 0.0, 0.0
+	return harmean(argsList)
+}
+
+// harmean calculates the harmonic mean of the values in the provided argument
+// list.
+func harmean(argsList *list.List) formulaArg {
+	var val, cnt float64
+	add := func(number float64) bool {
+		if number <= 0 {
+			return false
+		}
+		val += 1 / number
+		cnt++
+		return true
+	}
 	for token := argsList.Front(); token != nil; token = token.Next() {
 		arg := token.Value.(formulaArg)
 		switch arg.Type {
@@ -9390,15 +9592,28 @@ func (fn *formulaFuncs) HARMEAN(argsList *list.List) formulaArg {
 			if num.Type != ArgNumber {
 				continue
 			}
-			number = num.Number
+			if !add(num.Number) {
+				return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+			}
 		case ArgNumber:
-			number = arg.Number
+			if !add(arg.Number) {
+				return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+			}
+		case ArgMatrix:
+			for _, row := range arg.Matrix {
+				for _, cell := range row {
+					if cell.Type != ArgNumber {
+						continue
+					}
+					if !add(cell.Number) {
+						return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+					}
+				}
+			}
 		}
-		if number <= 0 {
-			return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
-		}
-		val += 1 / number
-		cnt++
+	}
+	if cnt == 0 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
 	return newNumberFormulaArg(1 / (val / cnt))
 }
@@ -9756,16 +9971,23 @@ func (fn *formulaFuncs) FdotTEST(argsList *list.List) formulaArg {
 	array1 := argsList.Front().Value.(formulaArg)
 	array2 := argsList.Back().Value.(formulaArg)
 	left, right := array1.ToList(), array2.ToList()
+	for _, args := range [][]formulaArg{left, right} {
+		for _, arg := range args {
+			if arg.Type == ArgError {
+				return arg
+			}
+		}
+	}
 	collectMatrix := func(args []formulaArg) (n, accu float64) {
 		var p, sum float64
 		for _, arg := range args {
-			if num := arg.ToNumber(); num.Type == ArgNumber {
-				x := num.Number - p
+			if arg.Type == ArgNumber && !arg.Boolean {
+				x := arg.Number - p
 				y := x / (n + 1)
 				p += y
 				accu += n * x * y
 				n++
-				sum += num.Number
+				sum += arg.Number
 			}
 		}
 		return
@@ -9788,11 +10010,7 @@ func (fn *formulaFuncs) FdotTEST(argsList *list.List) formulaArg {
 	if f2 == 0 {
 		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
 	}
-	args := list.New()
-	args.PushBack(newNumberFormulaArg(f1 / f2))
-	args.PushBack(newNumberFormulaArg(f3))
-	args.PushBack(newNumberFormulaArg(f4))
-	probability := (1 - fn.FDIST(args).Number) * 2
+	probability := 2 * pbeta(f4/(f4+f3*(f1/f2)), f4/2, f3/2)
 	if probability > 1 {
 		probability = 2 - probability
 	}
@@ -10116,11 +10334,11 @@ func (fn *formulaFuncs) NORMDIST(argsList *list.List) formulaArg {
 	if cumulative = argsList.Back().Value.(formulaArg).ToBool(); cumulative.Type == ArgError {
 		return cumulative
 	}
-	if stdDev.Number < 0 {
-		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	if stdDev.Number <= 0 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
 	if cumulative.Number == 1 {
-		return newNumberFormulaArg(0.5 * (1 + math.Erf((x.Number-mean.Number)/(stdDev.Number*math.Sqrt(2)))))
+		return newNumberFormulaArg(0.5 * math.Erfc(-(x.Number-mean.Number)/(stdDev.Number*math.Sqrt(2))))
 	}
 	return newNumberFormulaArg((1 / (math.Sqrt(2*math.Pi) * stdDev.Number)) * math.Exp(0-(math.Pow(x.Number-mean.Number, 2)/(2*(stdDev.Number*stdDev.Number)))))
 }
@@ -11705,8 +11923,15 @@ func (fn *formulaFuncs) ZTEST(argsList *list.List) formulaArg {
 	if argsLen > 3 {
 		return newErrorFormulaArg(formulaErrorVALUE, "ZTEST accepts at most 3 arguments")
 	}
-	arrArg, arrArgs := argsList.Front().Value.(formulaArg), list.New()
-	arrArgs.PushBack(arrArg)
+	arrArgs := list.New()
+	for _, arg := range argsList.Front().Value.(formulaArg).ToList() {
+		if arg.Type == ArgError {
+			return arg
+		}
+		if arg.Type == ArgNumber && !arg.Boolean {
+			arrArgs.PushBack(arg)
+		}
+	}
 	arr := fn.AVERAGE(arrArgs)
 	if arr.Type == ArgError {
 		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
@@ -11723,7 +11948,7 @@ func (fn *formulaFuncs) ZTEST(argsList *list.List) formulaArg {
 		sigma = fn.STDEV(arrArgs).ToNumber()
 	}
 	normsdistArg := list.New()
-	div := sigma.Number / math.Sqrt(float64(len(arrArg.ToList())))
+	div := sigma.Number / math.Sqrt(float64(arrArgs.Len()))
 	if div == 0 {
 		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
 	}
@@ -12413,8 +12638,20 @@ func (fn *formulaFuncs) DATE(argsList *list.List) formulaArg {
 	if year.Type != ArgNumber || month.Type != ArgNumber || day.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "DATE requires 3 number arguments")
 	}
-	d := makeDate(int(year.Number), time.Month(month.Number), int(day.Number))
-	return newNumberFormulaArg(daysBetween(excelMinTime1900.Unix(), d) + 1)
+	y := int(year.Number)
+	if y < 0 || y >= 10000 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	if y < 1900 {
+		y += 1900
+	}
+	d := makeDate(y, time.Month(month.Number), int(day.Number))
+	serial := float64((d-excelMinTime1900.Unix())/86400 + 1)
+	if serial < 0 || serial > 2958465 {
+		// Before 1900-01-00 or after 9999-12-31
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	return newNumberFormulaArg(serial)
 }
 
 // calcDateDif is an implementation of the formula function DATEDIF,
@@ -13536,6 +13773,9 @@ func (fn *formulaFuncs) YEARFRAC(argsList *list.List) formulaArg {
 			return basis
 		}
 	}
+	if start.Number > end.Number {
+		start, end = end, start
+	}
 	return yearFrac(start.Number, end.Number, int(basis.Number))
 }
 
@@ -13598,11 +13838,15 @@ func (fn *formulaFuncs) TIME(argsList *list.List) formulaArg {
 	if h.Type != ArgNumber || m.Type != ArgNumber || s.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "TIME requires 3 number arguments")
 	}
-	t := (h.Number*3600 + m.Number*60 + s.Number) / 86400
-	if t < 0 {
+	hour, minute, second := math.Trunc(h.Number), math.Trunc(m.Number), math.Trunc(s.Number)
+	if hour > 32767 || minute > 32767 || second > 32767 {
 		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
 	}
-	return newNumberFormulaArg(t)
+	seconds := hour*3600 + minute*60 + second
+	if h.Number*3600+m.Number*60+s.Number < 0 || seconds < 0 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
+	return newNumberFormulaArg(math.Mod(seconds, 86400) / 86400)
 }
 
 // TIMEVALUE function converts a text representation of a time, into an Excel
@@ -13628,11 +13872,7 @@ func (fn *formulaFuncs) TIMEVALUE(argsList *list.List) formulaArg {
 	if pm {
 		h += 12
 	}
-	args := list.New()
-	args.PushBack(newNumberFormulaArg(float64(h)))
-	args.PushBack(newNumberFormulaArg(float64(m)))
-	args.PushBack(newNumberFormulaArg(s))
-	return fn.TIME(args)
+	return newNumberFormulaArg(math.Mod(float64(h*3600+m*60)+s, 86400) / 86400)
 }
 
 // TODAY function returns the current date. The function has no arguments and
@@ -14032,6 +14272,10 @@ func (fn *formulaFuncs) code(name string, argsList *list.List) formulaArg {
 		}
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
+	if name == "UNICODE" {
+		r, _ := utf8.DecodeRuneInString(text)
+		return newNumberFormulaArg(float64(r))
+	}
 	return newNumberFormulaArg(float64(text[0]))
 }
 
@@ -14040,7 +14284,7 @@ func (fn *formulaFuncs) code(name string, argsList *list.List) formulaArg {
 //
 //	CONCAT(text1,[text2],...)
 func (fn *formulaFuncs) CONCAT(argsList *list.List) formulaArg {
-	return fn.concat(argsList)
+	return fn.concat("CONCAT", argsList)
 }
 
 // CONCATENATE function joins together a series of supplied text strings into
@@ -14048,19 +14292,26 @@ func (fn *formulaFuncs) CONCAT(argsList *list.List) formulaArg {
 //
 //	CONCATENATE(text1,[text2],...)
 func (fn *formulaFuncs) CONCATENATE(argsList *list.List) formulaArg {
-	return fn.concat(argsList)
+	return fn.concat("CONCATENATE", argsList)
 }
 
 // concat is an implementation of the formula functions CONCAT and
 // CONCATENATE.
-func (fn *formulaFuncs) concat(argsList *list.List) formulaArg {
+func (fn *formulaFuncs) concat(name string, argsList *list.List) formulaArg {
+	if argsList.Len() < 1 {
+		return newErrorFormulaArg(formulaErrorVALUE, fmt.Sprintf("%s requires at least 1 argument", name))
+	}
 	var buf bytes.Buffer
 	for arg := argsList.Front(); arg != nil; arg = arg.Next() {
 		for _, cell := range arg.Value.(formulaArg).ToList() {
 			if cell.Type == ArgError {
 				return cell
 			}
-			buf.WriteString(cell.Value())
+			val := cell.Value()
+			if countUTF16String(val)+countUTF16String(buf.String()) > TotalCellChars {
+				return newErrorFormulaArg(formulaErrorVALUE, fmt.Sprintf("%s function exceeds %d characters", name, TotalCellChars))
+			}
+			buf.WriteString(val)
 		}
 	}
 	return newStringFormulaArg(buf.String())
@@ -14140,6 +14391,9 @@ func (fn *formulaFuncs) FIXED(argsList *list.List) formulaArg {
 		if decimalsArg.Type != ArgNumber {
 			return decimalsArg
 		}
+		if decimalsArg.Number > 127 {
+			return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+		}
 		decimals = int(decimalsArg.Number)
 	}
 	if argsList.Len() == 3 {
@@ -14196,10 +14450,10 @@ func (fn *formulaFuncs) prepareFindArgs(name string, argsList *list.List) formul
 		if numArg.Type != ArgNumber {
 			return numArg
 		}
-		if numArg.Number < 0 {
+		startNum = int(numArg.Number)
+		if startNum < 1 {
 			return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 		}
-		startNum = int(numArg.Number)
 	}
 	return newListFormulaArg([]formulaArg{newNumberFormulaArg(float64(startNum))})
 }
@@ -14222,7 +14476,7 @@ func (fn *formulaFuncs) find(name string, argsList *list.List) formulaArg {
 		if search {
 			findText, withinText = strings.ToUpper(findText), strings.ToUpper(withinText)
 		}
-		offset, ok := matchPattern(findText, withinText, dbcs, startNum)
+		offset, ok := matchPattern(findText, withinText, dbcs, search, startNum)
 		if !ok {
 			return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 		}
@@ -14485,7 +14739,11 @@ func (fn *formulaFuncs) replace(name string, argsList *list.List) formulaArg {
 	if startIdx < 1 || endIdx < 1 {
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
-	result := sourceText[:startIdx-1] + targetText + sourceText[endIdx-1:]
+	pre, post := sourceText[:startIdx-1], sourceText[endIdx-1:]
+	if countUTF16String(pre)+countUTF16String(targetText)+countUTF16String(post) > TotalCellChars {
+		return newErrorFormulaArg(formulaErrorVALUE, fmt.Sprintf("%s function exceeds %d characters", name, TotalCellChars))
+	}
+	result := pre + targetText + post
 	return newStringFormulaArg(result)
 }
 
@@ -14497,23 +14755,32 @@ func (fn *formulaFuncs) REPT(argsList *list.List) formulaArg {
 	if argsList.Len() != 2 {
 		return newErrorFormulaArg(formulaErrorVALUE, "REPT requires 2 arguments")
 	}
-	text := argsList.Front().Value.(formulaArg)
-	if text.Type != ArgString {
+	textArg := argsList.Front().Value.(formulaArg)
+	if textArg.Type != ArgString {
 		return newErrorFormulaArg(formulaErrorVALUE, "REPT requires first argument to be a string")
 	}
-	times := argsList.Back().Value.(formulaArg).ToNumber()
-	if times.Type != ArgNumber {
+	text := textArg.Value()
+	timesArg := argsList.Back().Value.(formulaArg).ToNumber()
+	if timesArg.Type != ArgNumber {
 		return newErrorFormulaArg(formulaErrorVALUE, "REPT requires second argument to be a number")
 	}
-	if times.Number < 0 {
+	times := timesArg.Number
+	if times < 0 {
 		return newErrorFormulaArg(formulaErrorVALUE, "REPT requires second argument to be >= 0")
 	}
-	if times.Number == 0 {
+	if times == 0 {
 		return newStringFormulaArg("")
 	}
+	count := math.Trunc(times)
+	if count == 0 || text == "" {
+		return newStringFormulaArg("")
+	}
+	if count > float64(TotalCellChars/countUTF16String(text)) {
+		return newErrorFormulaArg(formulaErrorVALUE, fmt.Sprintf("REPT function exceeds %d characters", TotalCellChars))
+	}
 	buf := bytes.Buffer{}
-	for i := 0; i < int(times.Number); i++ {
-		buf.WriteString(text.Value())
+	for i := 0; i < int(count); i++ {
+		buf.WriteString(text)
 	}
 	return newStringFormulaArg(buf.String())
 }
@@ -14559,10 +14826,11 @@ func (fn *formulaFuncs) SUBSTITUTE(argsList *list.List) formulaArg {
 	if argsList.Len() != 3 && argsList.Len() != 4 {
 		return newErrorFormulaArg(formulaErrorVALUE, "SUBSTITUTE requires 3 or 4 arguments")
 	}
-	text, sourceText := argsList.Front().Value.(formulaArg), argsList.Front().Next().Value.(formulaArg)
+	textArg, sourceText := argsList.Front().Value.(formulaArg), argsList.Front().Next().Value.(formulaArg)
 	targetText, instanceNum := argsList.Front().Next().Next().Value.(formulaArg), 0
+	text, oldText, newText := textArg.Value(), sourceText.Value(), targetText.Value()
 	if argsList.Len() == 3 {
-		return newStringFormulaArg(strings.ReplaceAll(text.Value(), sourceText.Value(), targetText.Value()))
+		return substitute(text, oldText, newText)
 	}
 	instanceNumArg := argsList.Back().Value.(formulaArg).ToNumber()
 	if instanceNumArg.Type != ArgNumber {
@@ -14572,10 +14840,13 @@ func (fn *formulaFuncs) SUBSTITUTE(argsList *list.List) formulaArg {
 	if instanceNum < 1 {
 		return newErrorFormulaArg(formulaErrorVALUE, "instance_num should be > 0")
 	}
-	str, sourceTextLen, count, chars, pos := text.Value(), len(sourceText.Value()), instanceNum, 0, -1
+	if oldText == "" {
+		return newStringFormulaArg(text)
+	}
+	str, sourceTextLen, count, chars, pos := text, len(oldText), instanceNum, 0, -1
 	for {
 		count--
-		index := strings.Index(str, sourceText.Value())
+		index := strings.Index(str, oldText)
 		if index == -1 {
 			pos = -1
 			break
@@ -14590,10 +14861,28 @@ func (fn *formulaFuncs) SUBSTITUTE(argsList *list.List) formulaArg {
 		}
 	}
 	if pos == -1 {
-		return newStringFormulaArg(text.Value())
+		return newStringFormulaArg(text)
 	}
-	pre, post := text.Value()[:pos], text.Value()[pos+sourceTextLen:]
-	return newStringFormulaArg(pre + targetText.Value() + post)
+	pre, post := text[:pos], text[pos+sourceTextLen:]
+	if countUTF16String(pre)+countUTF16String(newText)+countUTF16String(post) > TotalCellChars {
+		return newErrorFormulaArg(formulaErrorVALUE, fmt.Sprintf("SUBSTITUTE function exceeds %d characters", TotalCellChars))
+	}
+	return newStringFormulaArg(pre + newText + post)
+}
+
+// substitute replaces all instances of the old text with the new text in
+// the given text, and checks the length of the result.
+func substitute(text, oldText, newText string) formulaArg {
+	if oldText == "" {
+		return newStringFormulaArg(text)
+	}
+	matches := strings.Count(text, oldText)
+	unchangedLen := countUTF16String(text) - matches*countUTF16String(oldText)
+	newTextLen := countUTF16String(newText)
+	if unchangedLen > TotalCellChars || (newTextLen > 0 && matches > TotalCellChars/newTextLen) {
+		return newErrorFormulaArg(formulaErrorVALUE, fmt.Sprintf("SUBSTITUTE function exceeds %d characters", TotalCellChars))
+	}
+	return newStringFormulaArg(strings.ReplaceAll(text, oldText, newText))
 }
 
 // TEXT function converts a supplied numeric value into text, in a
@@ -14832,6 +15121,190 @@ func textJoin(arg *list.Element, arr []string, ignoreEmpty bool) ([]string, form
 	return arr, newBoolFormulaArg(true)
 }
 
+// TEXTSPLIT splits text into an array using column and row delimiters. The
+// syntax of the function is:
+//
+//	TEXTSPLIT(text,col_delimiter,[row_delimiter],[ignore_empty],[match_mode],[pad_with])
+func (fn *formulaFuncs) TEXTSPLIT(argsList *list.List) formulaArg {
+	args, errArg := textSplitArgs(argsList)
+	if errArg.Type == ArgError {
+		return errArg
+	}
+	ignoreEmpty, errArg := textSplitIgnoreEmpty(args)
+	if errArg.Type == ArgError {
+		return errArg
+	}
+	matchMode, errArg := textSplitMatchMode(args)
+	if errArg.Type == ArgError {
+		return errArg
+	}
+	colDelim, rowDelim, errArg := textSplitDelimiters(args, matchMode == 1)
+	if errArg.Type == ArgError {
+		return errArg
+	}
+	padWith := newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	if len(args) == 6 {
+		padWith = args[5]
+	}
+	return textSplitMatrix(args[0].Value(), colDelim, rowDelim, ignoreEmpty, padWith)
+}
+
+// textSplitArgs validates the number of the arguments of TEXTSPLIT and collects
+// them into a slice.
+func textSplitArgs(argsList *list.List) ([]formulaArg, formulaArg) {
+	argsLen := argsList.Len()
+	if argsLen < 2 {
+		return nil, newErrorFormulaArg(formulaErrorVALUE, "TEXTSPLIT requires at least 2 arguments")
+	}
+	if argsLen > 6 {
+		return nil, newErrorFormulaArg(formulaErrorVALUE, "TEXTSPLIT accepts at most 6 arguments")
+	}
+	var args []formulaArg
+	for arg := argsList.Front(); arg != nil; arg = arg.Next() {
+		token := arg.Value.(formulaArg)
+		if len(args) < 5 && token.Type == ArgError {
+			return nil, token
+		}
+		args = append(args, token)
+	}
+	return args, newEmptyFormulaArg()
+}
+
+// textSplitIgnoreEmpty parses the ignore_empty argument for the formula
+// function TEXTSPLIT.
+func textSplitIgnoreEmpty(args []formulaArg) (bool, formulaArg) {
+	if len(args) < 4 {
+		return false, newEmptyFormulaArg()
+	}
+	arg := args[3]
+	if arg.Type != ArgNumber {
+		arg = arg.ToBool()
+	}
+	if arg.Type == ArgError {
+		return false, arg
+	}
+	if arg.Number != 0 && arg.Number != 1 {
+		return false, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+	}
+	return arg.Number == 1, newEmptyFormulaArg()
+}
+
+// textSplitMatchMode parses the match_mode argument, 0 is case-sensitive and 1
+// is case-insensitive.
+func textSplitMatchMode(args []formulaArg) (int, formulaArg) {
+	if len(args) < 5 {
+		return 0, newEmptyFormulaArg()
+	}
+	mode := args[4].ToNumber()
+	if mode.Type == ArgError {
+		return 0, mode
+	}
+	if mode.Number != 0 && mode.Number != 1 {
+		return 0, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+	}
+	return int(mode.Number), newEmptyFormulaArg()
+}
+
+// textSplitDelimiters compiles the col_delimiter and the row_delimiter
+// arguments. A nil regexp means the delimiter is omitted.
+func textSplitDelimiters(args []formulaArg, ignoreCase bool) (*regexp.Regexp, *regexp.Regexp, formulaArg) {
+	var delimiters [2]*regexp.Regexp
+	for i := range delimiters {
+		if i+1 >= len(args) {
+			break
+		}
+		re, errArg := textSplitDelimiter(args[i+1], ignoreCase)
+		if errArg.Type == ArgError {
+			return nil, nil, errArg
+		}
+		delimiters[i] = re
+	}
+	colDelim, rowDelim := delimiters[0], delimiters[1]
+	if colDelim == nil && rowDelim == nil {
+		return nil, nil, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+	}
+	if rowDelim != nil && args[1].Type == ArgString && args[1].String == "" {
+		return nil, nil, newErrorFormulaArg(formulaErrorNAME, formulaErrorNAME)
+	}
+	return colDelim, rowDelim, newEmptyFormulaArg()
+}
+
+// textSplitDelimiter compiles a delimiter argument (a string or a list of
+// strings) into a regexp. It returns a nil regexp when the delimiter is
+// omitted. Alternatives are matched leftmost-first in the order given, which
+// is how Excel resolves overlapping delimiters such as {"a","ab"}.
+func textSplitDelimiter(arg formulaArg, ignoreCase bool) (*regexp.Regexp, formulaArg) {
+	if arg.Type == ArgEmpty || arg.Type == ArgUnknown || (arg.Type == ArgString && arg.String == "") {
+		return nil, newEmptyFormulaArg()
+	}
+	var patterns []string
+	for _, d := range arg.ToList() {
+		if d.Type == ArgError {
+			return nil, d
+		}
+		if d.Value() == "" {
+			return nil, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+		}
+		patterns = append(patterns, regexp.QuoteMeta(d.Value()))
+	}
+	if len(patterns) == 0 {
+		return nil, newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
+	}
+	pattern := strings.Join(patterns, "|")
+	if ignoreCase {
+		pattern = "(?i)" + pattern
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, newErrorFormulaArg(formulaErrorVALUE, err.Error())
+	}
+	return re, newEmptyFormulaArg()
+}
+
+// textSplitFields splits one row into fields by the column delimiter and
+// drops the empty fields when ignoreEmpty is set.
+func textSplitFields(row string, colDelim *regexp.Regexp, ignoreEmpty bool) []formulaArg {
+	fields := []string{row}
+	if colDelim != nil {
+		fields = colDelim.Split(row, -1)
+	}
+	var values []formulaArg
+	for _, field := range fields {
+		if field != "" || !ignoreEmpty {
+			values = append(values, newStringFormulaArg(field))
+		}
+	}
+	return values
+}
+
+// textSplitMatrix splits text into rows and columns, and pads the short rows
+// with padWith so that the result is a rectangular matrix.
+func textSplitMatrix(text string, colDelim, rowDelim *regexp.Regexp, ignoreEmpty bool, padWith formulaArg) formulaArg {
+	rows := []string{text}
+	if rowDelim != nil {
+		rows = rowDelim.Split(text, -1)
+	}
+	var (
+		result  [][]formulaArg
+		maxCols int
+	)
+	for _, row := range rows {
+		if values := textSplitFields(row, colDelim, ignoreEmpty); len(values) > 0 {
+			result = append(result, values)
+			maxCols = max(maxCols, len(values))
+		}
+	}
+	if len(result) == 0 {
+		return newErrorFormulaArg(formulaErrorCALC, formulaErrorCALC)
+	}
+	for i := range result {
+		for len(result[i]) < maxCols {
+			result[i] = append(result[i], padWith)
+		}
+	}
+	return newMatrixFormulaArg(result)
+}
+
 // TRIM removes extra spaces (i.e. all spaces except for single spaces between
 // words or characters) from a supplied text string. The syntax of the
 // function is:
@@ -14858,10 +15331,14 @@ func (fn *formulaFuncs) UNICHAR(argsList *list.List) formulaArg {
 	if numArg.Type != ArgNumber {
 		return numArg
 	}
-	if numArg.Number <= 0 || numArg.Number > 55295 {
+	num := int(numArg.Number)
+	if num <= 0 || num > unicode.MaxRune {
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
-	return newStringFormulaArg(string(rune(numArg.Number)))
+	if num >= 0xD800 && num <= 0xDFFF {
+		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	}
+	return newStringFormulaArg(string(rune(num)))
 }
 
 // UNICODE function returns the code point for the first character of a
@@ -15141,8 +15618,8 @@ func (fn *formulaFuncs) IF(argsList *list.List) formulaArg {
 
 // Lookup and Reference Functions
 
-// ADDRESS function takes a row and a column number and returns a cell
-// reference as a text string. The syntax of the function is:
+// ADDRESS function takes a row and a column number and returns a cell reference
+// as a text string. The syntax of the function is:
 //
 //	ADDRESS(row_num,column_num,[abs_num],[a1],[sheet_text])
 func (fn *formulaFuncs) ADDRESS(argsList *list.List) formulaArg {
@@ -15236,8 +15713,8 @@ func (fn *formulaFuncs) ANCHORARRAY(argsList *list.List) formulaArg {
 	return newMatrixFormulaArg(mtx)
 }
 
-// CHOOSE function returns a value from an array, that corresponds to a
-// supplied index number (position). The syntax of the function is:
+// CHOOSE function returns a value from an array, that corresponds to a supplied
+// index number (position). The syntax of the function is:
 //
 //	CHOOSE(index_num,value1,[value2],...)
 func (fn *formulaFuncs) CHOOSE(argsList *list.List) formulaArg {
@@ -15285,10 +15762,12 @@ func matchPatternToRegExp(findText string, dbcs bool) (string, bool) {
 	return fmt.Sprintf("^%s", exp), wildCard
 }
 
-// matchPattern finds whether the text matches or satisfies the pattern
-// string. The pattern supports '*' and '?' wildcards in the pattern string.
-func matchPattern(findText, withinText string, dbcs bool, startNum int) (int, bool) {
+// matchPattern finds whether the text matches or satisfies the pattern string.
+// The pattern supports * and ? wildcards in the pattern string when wildcards
+// is true, as in SEARCH; FIND looks for them literally.
+func matchPattern(findText, withinText string, dbcs, wildcards bool, startNum int) (int, bool) {
 	exp, wildCard := matchPatternToRegExp(findText, dbcs)
+	wildCard = wildCard && wildcards
 	offset := 1
 	for idx := range withinText {
 		if offset < startNum {
@@ -15309,9 +15788,9 @@ func matchPattern(findText, withinText string, dbcs bool, startNum int) (int, bo
 }
 
 // matchPatternWholeText reports whether the whole text matches the pattern
-// string, in which the '*' and '?' wildcards are supported. In contrast to
-// the matchPattern function, which serves the FIND and SEARCH functions and
-// reports any occurrence of the pattern, the match is anchored at both ends
+// string, in which the '*' and '?' wildcards are supported. In contrast to the
+// matchPattern function, which serves the FIND and SEARCH functions and reports
+// any occurrence of the pattern, the match is anchored at both ends
 // of the text, as required by the wildcard match mode of the lookup
 // functions.
 func matchPatternWholeText(findText, withinText string) bool {
@@ -15324,8 +15803,8 @@ func matchPatternWholeText(findText, withinText string) bool {
 }
 
 // compareFormulaArg compares the left-hand sides and the right-hand sides'
-// formula arguments by given conditions such as case-sensitive, if exact
-// match, and make compare result as formula criteria condition type.
+// formula arguments by given conditions such as case-sensitive, if exact match,
+// and make compare result as formula criteria condition type.
 func compareFormulaArg(lhs, rhs, matchMode formulaArg, caseSensitive bool) byte {
 	if lhs.Type != rhs.Type {
 		return criteriaNe
@@ -15377,8 +15856,8 @@ func compareFormulaArgList(lhs, rhs, matchMode formulaArg, caseSensitive bool) b
 	return criteriaEq
 }
 
-// compareFormulaArgMatrix compares the left-hand sides and the right-hand sides'
-// matrix type formula arguments.
+// compareFormulaArgMatrix compares the left-hand sides and the right-hand
+// sides' matrix type formula arguments.
 func compareFormulaArgMatrix(lhs, rhs, matchMode formulaArg, caseSensitive bool) byte {
 	if len(lhs.Matrix) < len(rhs.Matrix) {
 		return criteriaL
@@ -16321,7 +16800,11 @@ func (fn *formulaFuncs) ENCODEURL(argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorVALUE, "ENCODEURL requires 1 argument")
 	}
 	token := argsList.Front().Value.(formulaArg).Value()
-	return newStringFormulaArg(strings.ReplaceAll(url.QueryEscape(token), "+", "%20"))
+	result := strings.ReplaceAll(url.QueryEscape(token), "+", "%20")
+	if countUTF16String(result) > TotalCellChars {
+		return newErrorFormulaArg(formulaErrorVALUE, fmt.Sprintf("ENCODEURL function exceeds %d characters", TotalCellChars))
+	}
+	return newStringFormulaArg(result)
 }
 
 // Financial Functions
@@ -17714,12 +18197,20 @@ func (fn *formulaFuncs) NPV(argsList *list.List) formulaArg {
 	}
 	val, i := 0.0, 1
 	for arg := argsList.Front().Next(); arg != nil; arg = arg.Next() {
-		num := arg.Value.(formulaArg).ToNumber()
-		if num.Type != ArgNumber {
-			continue
+		for _, cell := range arg.Value.(formulaArg).ToList() {
+			if cell.Type == ArgError {
+				return cell
+			}
+			if cell.Type == ArgEmpty {
+				continue
+			}
+			num := cell.ToNumber()
+			if num.Type != ArgNumber {
+				continue
+			}
+			val += num.Number / math.Pow(1+rate.Number, float64(i))
+			i++
 		}
-		val += num.Number / math.Pow(1+rate.Number, float64(i))
-		i++
 	}
 	return newNumberFormulaArg(val)
 }

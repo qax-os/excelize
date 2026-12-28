@@ -1,6 +1,8 @@
 package excelize
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -345,6 +347,36 @@ func TestDefinedName(t *testing.T) {
 		RefersTo: "Sheet1!$A$2:$D$5",
 		Comment:  "defined name comment",
 	}), ErrDefinedNameDuplicate.Error())
+	// Test set duplicate defined name in the worksheet scope
+	assert.EqualError(t, f.SetDefinedName(&DefinedName{
+		Name:     "Amount.",
+		RefersTo: "Sheet1!$A$2:$D$5",
+		Scope:    "Sheet1",
+	}), ErrDefinedNameDuplicate.Error())
+	// Test set duplicate defined name with scope which resolved to the same sheet
+	for _, scopes := range [][]string{
+		{"Sheet1", "sheet1"},
+		{"", "Workbook"},
+		{"", "SheetN"},
+	} {
+		wb := NewFile()
+		assert.NoError(t, wb.SetDefinedName(&DefinedName{
+			Name: "Amount", RefersTo: "Sheet1!$A$1", Scope: scopes[0],
+		}))
+		assert.Equal(t, ErrDefinedNameDuplicate, wb.SetDefinedName(&DefinedName{
+			Name: "Amount", RefersTo: "Sheet1!$A$1", Scope: scopes[1],
+		}))
+	}
+	// Test set the same defined name in different scopes
+	wb := NewFile()
+	_, err := wb.NewSheet("Sheet2")
+	assert.NoError(t, err)
+	for _, scope := range []string{"", "Sheet1", "Sheet2"} {
+		assert.NoError(t, wb.SetDefinedName(&DefinedName{
+			Name: "Amount", RefersTo: "Sheet1!$A$1", Scope: scope,
+		}))
+	}
+	assert.Len(t, wb.GetDefinedName(), 3)
 	assert.EqualError(t, f.DeleteDefinedName(&DefinedName{
 		Name: "No Exist Defined Name",
 	}), ErrDefinedNameScope.Error())
@@ -435,6 +467,36 @@ func TestRemovePageBreak(t *testing.T) {
 	assert.NoError(t, f.InsertPageBreak("Sheet2", "B2"))
 	assert.NoError(t, f.InsertPageBreak("Sheet2", "C2"))
 	assert.NoError(t, f.RemovePageBreak("Sheet2", "B2"))
+
+	// Test remove page break with the manual break count less than 0
+	_, err = f.NewSheet("Sheet3")
+	assert.NoError(t, err)
+	assert.NoError(t, f.InsertPageBreak("Sheet3", "C3"))
+	assert.NoError(t, f.InsertPageBreak("Sheet3", "D4"))
+	ws, err := f.workSheetReader("Sheet3")
+	assert.NoError(t, err)
+	ws.RowBreaks.ManualBreakCount = 0
+	ws.ColBreaks.ManualBreakCount = 0
+	assert.NoError(t, f.RemovePageBreak("Sheet3", "C3"))
+	assert.Equal(t, 1, ws.RowBreaks.Count)
+	assert.Equal(t, 1, ws.ColBreaks.Count)
+	assert.Equal(t, 0, ws.RowBreaks.ManualBreakCount)
+	assert.Equal(t, 0, ws.ColBreaks.ManualBreakCount)
+
+	// Test remove page break when the worksheet has only row or column page breaks
+	f = NewFile()
+	ws, err = f.workSheetReader("Sheet1")
+	assert.NoError(t, err)
+	ws.RowBreaks = &xlsxRowBreaks{xlsxBreaks: xlsxBreaks{Brk: []*xlsxBrk{{ID: 14, Max: 16383, Man: true}}, Count: 1, ManualBreakCount: 1}}
+	ws.ColBreaks = nil
+	assert.NoError(t, f.RemovePageBreak("Sheet1", "A15"))
+	assert.Nil(t, ws.RowBreaks)
+	assert.Nil(t, ws.ColBreaks)
+
+	ws.ColBreaks = &xlsxColBreaks{xlsxBreaks: xlsxBreaks{Brk: []*xlsxBrk{{ID: 3, Max: 1048575, Man: true}}, Count: 1, ManualBreakCount: 1}}
+	assert.NoError(t, f.RemovePageBreak("Sheet1", "D1"))
+	assert.Nil(t, ws.RowBreaks)
+	assert.Nil(t, ws.ColBreaks)
 
 	assert.EqualError(t, f.RemovePageBreak("Sheet1", "A"), newCellNameToCoordinatesError("A", newInvalidCellNameError("A")).Error())
 	assert.EqualError(t, f.RemovePageBreak("SheetN", "C3"), "sheet SheetN does not exist")
@@ -562,6 +624,34 @@ func TestWorksheetWriter(t *testing.T) {
 		f.workSheetWriter()
 		assert.Equal(t, fmt.Sprintf(xml.Header+`<worksheet xmlns="%s" xmlns:r="%s"><dimension ref="A1048576"></dimension><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="1048576" spans="1:1"></row></sheetData></worksheet>`, NameSpaceSpreadSheet.Value, SourceRelationship.Value), string(f.readXML("xl/worksheets/sheet1.xml")))
 		assert.NoError(t, f.Close())
+	})
+
+	t.Run("for_write_new_worksheet_after_save", func(t *testing.T) {
+		f := NewFile()
+		idx1, err := f.NewSheet("Sheet2")
+		assert.NoError(t, err)
+		assert.NoError(t, f.SetCellValue("Sheet2", "A1", "a"))
+		assert.NoError(t, f.SetCellValue("Sheet2", "C1", "c"))
+		assert.NoError(t, f.SetCellValue("Sheet2", "A3", 1))
+		assert.NoError(t, f.SetCellValue("Sheet2", "B3", 2))
+		idx2, err := f.NewSheet("Sheet3")
+		assert.NoError(t, err)
+		assert.NoError(t, f.CopySheet(idx1, idx2))
+		_, err = f.WriteToBuffer()
+		assert.NoError(t, err)
+
+		for _, sheet := range []string{"Sheet2", "Sheet3"} {
+			assert.NoError(t, f.SetCellValue(sheet, "A2", "second"))
+			assert.NoError(t, f.SetCellValue(sheet, "B3", 200))
+			assert.NoError(t, f.SetCellValue(sheet, "B1", "b"))
+			rows, err := f.GetRows(sheet)
+			assert.NoError(t, err)
+			assert.Equal(t, [][]string{{"a", "b", "c"}, {"second"}, {"1", "200"}}, rows)
+			assert.NoError(t, f.SetCellFormula(sheet, "E1", "=SUM(A3:B3)"))
+			result, err := f.CalcCellValue(sheet, "E1")
+			assert.NoError(t, err)
+			assert.Equal(t, "201", result)
+		}
 	})
 }
 
@@ -945,6 +1035,62 @@ func TestAddIgnoredErrors(t *testing.T) {
 	assert.NoError(t, f.Close())
 }
 
+func TestGetOLEObject(t *testing.T) {
+	f := NewFile()
+	f.addOLEObject(&EmbeddedObject{})
+	value, ok := f.Pkg.Load("xl/embeddings/oleObject1.bin")
+	assert.True(t, ok)
+	content := value.([]byte)
+	// Locate the "\x01Ole10Native" directory entry by its UTF-16LE name
+	idx := bytes.Index(content, []byte("\x01\x00O\x00l\x00e\x001\x000\x00N\x00a\x00t\x00i\x00v\x00e\x00"))
+	assert.NotEqual(t, -1, idx)
+	// Test get OLE object with a stream size larger than the content
+	binary.LittleEndian.PutUint32(content[idx+120:], uint32(len(content)+1))
+	_, err := getOLEObject(content)
+	assert.Equal(t, ErrWorkbookFileFormat, err)
+	// Test get OLE object with a truncated stream causing io.ReadFull error
+	binary.LittleEndian.PutUint32(content[idx+120:], uint32(len(content)))
+	_, err = getOLEObject(content)
+	assert.Error(t, err)
+	// Test get OLE object without Ole10Native stream
+	compoundFile := &cfb{
+		paths:   []string{"Root Entry/"},
+		sectors: []sector{{name: "Root Entry", typeID: 5}},
+	}
+	compoundFile.put("OtherStream", []byte("data"))
+	obj, err := getOLEObject(compoundFile.write())
+	assert.NoError(t, err)
+	assert.Empty(t, obj)
+	// Test get OLE object with invalid Ole10Native payloads
+	for _, payload := range [][]byte{
+		[]byte("short"),
+		[]byte("1234567890"),
+		[]byte("123456a\x00bc"),
+		[]byte("123456a\x00b\x0012345678c"),
+	} {
+		compoundFile := &cfb{
+			paths:   []string{"Root Entry/"},
+			sectors: []sector{{name: "Root Entry", typeID: 5}},
+		}
+		compoundFile.put("\x01Ole10Native", payload)
+		obj, err = getOLEObject(compoundFile.write())
+		assert.NoError(t, err)
+		assert.Empty(t, obj.File)
+	}
+	// Test only the first Ole10Native stream is parsed
+	compoundFile = &cfb{paths: []string{"Root Entry/"}, sectors: []sector{{name: "Root Entry", typeID: 5}}}
+	payload := []byte("123456a\x00b\x0012345678c\x00\x00\x00\x00\x00")
+	compoundFile.put("1Ole10Native", payload)
+	compoundFile.put("2Ole10Native", payload)
+	content = compoundFile.write()
+	idx = bytes.Index(content, []byte("2\x00O\x00l\x00e\x001\x000\x00N\x00a\x00t\x00i\x00v\x00e\x00"))
+	assert.NotEqual(t, -1, idx)
+	binary.LittleEndian.PutUint32(content[idx+120:], uint32(len(content)+1))
+	obj, err = getOLEObject(content)
+	assert.NoError(t, err)
+	assert.Equal(t, "a", obj.Name)
+}
+
 func TestEmbeddedObjects(t *testing.T) {
 	f := NewFile()
 	img := filepath.Join("test", "images", "excel.png")
@@ -957,7 +1103,7 @@ func TestEmbeddedObjects(t *testing.T) {
 		Icon:          content,
 		IconExtension: path.Ext(img),
 	}
-	assert.NoError(t, f.AddEmbeddedObjects("Sheet1", &obj1))
+	assert.NoError(t, f.AddEmbeddedObject("Sheet1", &obj1))
 
 	img = filepath.Join("test", "images", "excel.jpg")
 	content, err = os.ReadFile(img)
@@ -970,10 +1116,10 @@ func TestEmbeddedObjects(t *testing.T) {
 		IconExtension: ".jpeg",
 		Format:        &GraphicOptions{PrintObject: boolPtr(true)},
 	}
-	assert.NoError(t, f.AddEmbeddedObjects("Sheet1", &obj2))
+	assert.NoError(t, f.AddEmbeddedObject("Sheet1", &obj2))
 
 	// Test add embedded object on not exists worksheet
-	assert.EqualError(t, f.AddEmbeddedObjects("SheetN", &EmbeddedObject{
+	assert.EqualError(t, f.AddEmbeddedObject("SheetN", &EmbeddedObject{
 		Cell:          "A1",
 		Name:          path.Base(img),
 		File:          content,
@@ -981,9 +1127,9 @@ func TestEmbeddedObjects(t *testing.T) {
 		IconExtension: path.Ext(img),
 	}), "sheet SheetN does not exist")
 	// Test add embedded object without options
-	assert.Equal(t, ErrParameterRequired, f.AddEmbeddedObjects("Sheet1", nil))
+	assert.Equal(t, ErrParameterRequired, f.AddEmbeddedObject("Sheet1", nil))
 	// Test add embedded object with invalid options
-	assert.Equal(t, ErrImgExt, f.AddEmbeddedObjects("Sheet1", &EmbeddedObject{}))
+	assert.Equal(t, ErrImgExt, f.AddEmbeddedObject("Sheet1", &EmbeddedObject{}))
 
 	// Test get embedded objects
 	objects, err := f.GetEmbeddedObjects("Sheet1")
@@ -1000,6 +1146,17 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.Equal(t, obj2.Icon, objects[1].Icon)
 	assert.Equal(t, obj2.IconExtension, objects[1].IconExtension)
 
+	// Test get embedded objects which share the same OLE object
+	ws, err := f.workSheetReader("Sheet1")
+	assert.NoError(t, err)
+	rID := ws.OleObjects.OLEObject[1].RID
+	ws.OleObjects.OLEObject[1].RID = ws.OleObjects.OLEObject[0].RID
+	objects, err = f.GetEmbeddedObjects("Sheet1")
+	assert.NoError(t, err)
+	assert.Len(t, objects, 2)
+	assert.Same(t, &objects[0].File[0], &objects[1].File[0])
+	ws.OleObjects.OLEObject[1].RID = rID
+
 	// Test get embedded objects on not exists worksheet
 	_, err = f.GetEmbeddedObjects("SheetN")
 	assert.EqualError(t, err, "sheet SheetN does not exist")
@@ -1010,15 +1167,15 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Zero(t, objects)
 
-	assert.NoError(t, f.SaveAs(filepath.Join("test", "TestAddEmbeddedObjects.xlsx")))
+	assert.NoError(t, f.SaveAs(filepath.Join("test", "TestAddEmbeddedObject.xlsx")))
 	assert.NoError(t, f.Close())
 
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	img = filepath.Join("test", "images", "excel.gif")
 	content, err = os.ReadFile(img)
 	assert.NoError(t, err)
-	assert.NoError(t, f.AddEmbeddedObjects("Sheet1", &EmbeddedObject{
+	assert.NoError(t, f.AddEmbeddedObject("Sheet1", &EmbeddedObject{
 		Cell:          "C1",
 		Name:          path.Base(img),
 		File:          content,
@@ -1028,10 +1185,10 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, f.Save())
 	assert.NoError(t, f.Close())
 
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	f.Pkg.Store("xl/drawings/vmlDrawing1.vml", MacintoshCyrillicCharset)
-	assert.EqualError(t, f.AddEmbeddedObjects("Sheet1", &EmbeddedObject{
+	assert.EqualError(t, f.AddEmbeddedObject("Sheet1", &EmbeddedObject{
 		Cell:          "A1",
 		Name:          path.Base(img),
 		File:          content,
@@ -1041,7 +1198,7 @@ func TestEmbeddedObjects(t *testing.T) {
 
 	f.ContentTypes = nil
 	f.Pkg.Store(defaultXMLPathContentTypes, MacintoshCyrillicCharset)
-	assert.EqualError(t, f.AddEmbeddedObjects("Sheet1", &EmbeddedObject{
+	assert.EqualError(t, f.AddEmbeddedObject("Sheet1", &EmbeddedObject{
 		Cell:          "A1",
 		Name:          path.Base(img),
 		File:          content,
@@ -1051,20 +1208,20 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, f.Close())
 
 	drawingVML := "xl/drawings/vmlDrawing1.vml"
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	f.VMLDrawing[drawingVML] = &vmlDrawing{Shape: []xlsxShape{{}}}
-	assert.EqualError(t, f.AddEmbeddedObjects("Sheet1", &EmbeddedObject{
+	assert.EqualError(t, f.AddEmbeddedObject("Sheet1", &EmbeddedObject{
 		Cell:          "A1",
 		Name:          path.Base(img),
 		File:          content,
 		Icon:          content,
 		IconExtension: path.Ext(img),
 	}), "strconv.Atoi: parsing \"\": invalid syntax")
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	f.DecodeVMLDrawing[drawingVML] = &decodeVmlDrawing{Shape: []decodeShape{{}}}
-	assert.EqualError(t, f.AddEmbeddedObjects("Sheet1", &EmbeddedObject{
+	assert.EqualError(t, f.AddEmbeddedObject("Sheet1", &EmbeddedObject{
 		Cell:          "A1",
 		Name:          path.Base(img),
 		File:          content,
@@ -1074,7 +1231,7 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, f.Close())
 
 	// Test get embedded objects with unsupported charset VML drawing relationships
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	f.Pkg.Store("xl/drawings/_rels/vmlDrawing1.vml.rels", MacintoshCyrillicCharset)
 	_, err = f.GetEmbeddedObjects("Sheet1")
@@ -1082,7 +1239,7 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, f.Close())
 
 	// Test get embedded objects with unsupported charset VML drawing
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	f.Pkg.Store("xl/drawings/vmlDrawing1.vml", MacintoshCyrillicCharset)
 	_, err = f.GetEmbeddedObjects("Sheet1")
@@ -1090,7 +1247,7 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, f.Close())
 
 	// Test get embedded objects with invalid OLE object
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	f.Pkg.Store("xl/embeddings/oleObject1.bin", []byte{})
 	_, err = f.GetEmbeddedObjects("Sheet1")
@@ -1104,7 +1261,7 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, f.Close())
 
 	// Test delete embedded objects
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	for _, cell := range []string{"C1", "B1", "A1", "A1"} {
 		assert.NoError(t, f.DeleteEmbeddedObjects("Sheet1", cell))
@@ -1113,14 +1270,14 @@ func TestEmbeddedObjects(t *testing.T) {
 	assert.NoError(t, f.Close())
 
 	// Test delete embedded objects with unsupported charset VML drawing
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	f.Pkg.Store("xl/drawings/vmlDrawing1.vml", MacintoshCyrillicCharset)
 	assert.EqualError(t, f.DeleteEmbeddedObjects("Sheet1", "A1"), "XML syntax error on line 1: invalid UTF-8")
 	assert.NoError(t, f.Close())
 
 	// Test delete embedded objects with unsupported charset VML drawing relationships
-	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObjects.xlsx"))
+	f, err = OpenFile(filepath.Join("test", "TestAddEmbeddedObject.xlsx"))
 	assert.NoError(t, err)
 	f.Pkg.Store("xl/drawings/_rels/vmlDrawing1.vml.rels", MacintoshCyrillicCharset)
 	assert.EqualError(t, f.DeleteEmbeddedObjects("Sheet1", "A1"), "XML syntax error on line 1: invalid UTF-8")
@@ -1132,6 +1289,12 @@ func TestGetVMLShapeByID(t *testing.T) {
 	// Test get VML shape by invalid shape ID
 	f.VMLDrawing["xl/drawings/vmlDrawing1.vml"] = &vmlDrawing{Shape: []xlsxShape{{ID: "_x0000_s1025"}}}
 	shape, err := f.getVMLShapeByID("xl/drawings/vmlDrawing1.vml", 1026)
+	assert.NoError(t, err)
+	assert.Empty(t, shape)
+	// Test get VML shape by invalid shape ID from decoded VML drawing
+	delete(f.VMLDrawing, "xl/drawings/vmlDrawing1.vml")
+	f.DecodeVMLDrawing["xl/drawings/vmlDrawing1.vml"] = &decodeVmlDrawing{Shape: []decodeShape{{ID: "_x0000_s1025"}}}
+	shape, err = f.getVMLShapeByID("xl/drawings/vmlDrawing1.vml", 1026)
 	assert.NoError(t, err)
 	assert.Empty(t, shape)
 }
