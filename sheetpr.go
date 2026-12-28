@@ -146,7 +146,7 @@ func (ws *xlsxWorksheet) setSheetProps(opts *SheetPropsOptions) {
 			prepareTabColor(ws)
 			name := s.Type().Field(i).Name
 			fld := reflect.ValueOf(ws.SheetPr.TabColor).Elem().FieldByName(name[8:])
-			if s.Field(i).Kind() == reflect.Ptr && fld.Kind() == reflect.Ptr {
+			if s.Field(i).Kind() == reflect.Pointer && fld.Kind() == reflect.Pointer {
 				fld.Set(s.Field(i))
 				continue
 			}

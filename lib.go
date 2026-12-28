@@ -968,7 +968,7 @@ func setPtrFields(immutable, mutable reflect.Value) {
 func setNoPtrFieldsVal(fields []string, immutable, mutable reflect.Value) {
 	for _, field := range fields {
 		immutableField := immutable.FieldByName(field)
-		if immutableField.Kind() == reflect.Ptr {
+		if immutableField.Kind() == reflect.Pointer {
 			if immutableField.IsValid() && !immutableField.IsNil() {
 				assignFieldValue(field, immutableField.Elem(), mutable)
 			}
@@ -983,7 +983,7 @@ func setNoPtrFieldsVal(fields []string, immutable, mutable reflect.Value) {
 func setPtrFieldsVal(fields []string, immutable, mutable reflect.Value) {
 	for _, field := range fields {
 		immutableField := immutable.FieldByName(field)
-		if immutableField.Kind() == reflect.Ptr {
+		if immutableField.Kind() == reflect.Pointer {
 			if immutableField.IsValid() && !immutableField.IsNil() {
 				mutable.FieldByName(field).Set(immutableField.Elem())
 			}

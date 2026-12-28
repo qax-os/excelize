@@ -1505,7 +1505,7 @@ func (f *File) setSheetCells(sheet, cell string, slice interface{}, dir adjustDi
 	}
 	// Make sure 'slice' is a Ptr to Slice
 	v := reflect.ValueOf(slice)
-	if v.Kind() != reflect.Ptr || v.Elem().Kind() != reflect.Slice {
+	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Slice {
 		return ErrParameterInvalid
 	}
 	v = v.Elem()
