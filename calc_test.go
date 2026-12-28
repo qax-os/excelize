@@ -5161,6 +5161,14 @@ func TestCalcCellValue(t *testing.T) {
 		"YIELDMAT(\"01/01/2017\",\"06/30/2018\",\"06/01/2014\",5.5%,101,5)":  {"#NUM!", "invalid basis"},
 		// DISPIMG
 		"_xlfn.DISPIMG()": {"#VALUE!", "DISPIMG requires 2 numeric arguments"},
+		// PERCENTILE, QUARTILE and PERCENTRANK on a range with no numeric cells
+		"PERCENTILE(H1:H3,0.5)":     {"#NUM!", "#NUM!"},
+		"PERCENTILE.INC(H1:H3,0.5)": {"#NUM!", "#NUM!"},
+		"QUARTILE(H1:H3,1)":         {"#NUM!", "#NUM!"},
+		"QUARTILE.INC(H1:H3,1)":     {"#NUM!", "#NUM!"},
+		"PERCENTRANK(H1:H3,1)":      {"#N/A", "#N/A"},
+		"PERCENTRANK.INC(H1:H3,1)":  {"#N/A", "#N/A"},
+		"PERCENTRANK.EXC(H1:H3,1)":  {"#N/A", "#N/A"},
 	}
 	for formula, expected := range mathCalcError {
 		f := prepareCalcData(cellData)

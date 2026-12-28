@@ -10938,6 +10938,9 @@ func (fn *formulaFuncs) PERCENTILE(argsList *list.List) formulaArg {
 		}
 	}
 	cnt := len(numbers)
+	if cnt == 0 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
 	sort.Float64s(numbers)
 	idx := k.Number * (float64(cnt) - 1)
 	base := math.Floor(idx)
@@ -10970,6 +10973,9 @@ func (fn *formulaFuncs) percentrank(name string, argsList *list.List) formulaArg
 		}
 	}
 	cnt := len(numbers)
+	if cnt == 0 {
+		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	}
 	sort.Float64s(numbers)
 	if x.Number < numbers[0] || x.Number > numbers[cnt-1] {
 		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
