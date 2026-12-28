@@ -113,11 +113,9 @@ func (f *File) setDefaultTimeStyle(sheet, axis string, format int) error {
 // workSheetReader provides a function to get the pointer to the structure
 // after deserialization by given worksheet name.
 func (f *File) workSheetReader(sheet string) *xlsxWorksheet {
-	trimdSheet := trimSheetName(sheet)
-	name, ok := f.sheetMap[trimdSheet]
+	name, ok := f.sheetMap[trimSheetName(sheet)]
 	if !ok {
-		f.NewSheet(sheet)
-		name, _ = f.sheetMap[trimdSheet]
+		name = "xl/worksheets/" + strings.ToLower(sheet) + ".xml"
 	}
 	if f.Sheet[name] == nil {
 		var xlsx xlsxWorksheet
