@@ -1,6 +1,7 @@
 package excelize
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -4422,6 +4423,14 @@ func TestParseNumFmt(t *testing.T) {
 		}
 	}
 	assert.Equal(t, expected, f.parseNumFmt(fmtCode))
+	// Test number formats over the cache size limit are parsed but not kept
+	size := f.numFmtCacheSize.Load()
+	fmtCode = strings.Repeat("0", maxNumFmtCacheSize+1)
+	p = nfp.NumberFormatParser()
+	assert.Equal(t, p.Parse(fmtCode), f.parseNumFmt(fmtCode))
+	_, ok := f.numFmtCache.Load(fmtCode)
+	assert.False(t, ok)
+	assert.Equal(t, size, f.numFmtCacheSize.Load())
 }
 
 func BenchmarkNumFmtPlaceHolder(b *testing.B) {

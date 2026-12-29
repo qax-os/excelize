@@ -5092,17 +5092,27 @@ func (f *File) applyBuiltInNumFmt(c *xlsxC, fmtCode string, numFmtID int, date19
 	return formatSections(c.V, f.parseNumFmt(fmtCode), date1904, cellType, f.options)
 }
 
+// maxNumFmtCacheSize defines the total length of the number format codes whose
+// parsed sections are kept for reuse in a workbook.
+const maxNumFmtCacheSize = 1 << 16
+
 // parseNumFmt returns the parsed sections of a number format code. The result
 // is kept for the lifetime of the workbook because many cells usually share a
-// few number formats. The returned sections are shared between cells, so they
-// must not be modified.
+// few number formats, up to a limit so that a workbook with very long or very
+// many number formats can't use excessive memory. The returned sections are
+// shared between cells, so they must not be modified.
 func (f *File) parseNumFmt(fmtCode string) []nfp.Section {
 	if sections, ok := f.numFmtCache.Load(fmtCode); ok {
 		return sections.([]nfp.Section)
 	}
 	p := nfp.NumberFormatParser()
-	sections, _ := f.numFmtCache.LoadOrStore(fmtCode, p.Parse(fmtCode))
-	return sections.([]nfp.Section)
+	sections, size := p.Parse(fmtCode), int64(len(fmtCode))
+	if f.numFmtCacheSize.Add(size) > maxNumFmtCacheSize {
+		f.numFmtCacheSize.Add(-size)
+		return sections
+	}
+	f.numFmtCache.Store(fmtCode, sections)
+	return sections
 }
 
 // langNumFmtFuncEnUS returns number format code by given date and time pattern
