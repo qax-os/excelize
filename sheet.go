@@ -2475,9 +2475,10 @@ func (f *File) AddEmbeddedObject(sheet string, opts *EmbeddedObject) error {
 		return err
 	}
 	ws.OleObjects.OLEObject = append(ws.OleObjects.OLEObject, xlsxOLEObject{
-		ProgID:  "Packager Shell Object",
-		ShapeID: shapeID,
-		RID:     "rId" + strconv.Itoa(rID),
+		ProgID:   "Packager Shell Object",
+		DvAspect: "DVASPECT_ICON",
+		ShapeID:  shapeID,
+		RID:      "rId" + strconv.Itoa(rID),
 	})
 	return err
 }
@@ -2499,7 +2500,6 @@ func (f *File) DeleteEmbeddedObjects(sheet, cell string) error {
 		return err
 	}
 	rels, err := f.relsReader("xl/drawings/_rels/" + filepath.Base(drawingVMLTarget) + ".rels")
-	fmt.Println(drawingVML, "xl/drawings/_rels/"+filepath.Base(drawingVMLTarget)+".rels")
 	if err != nil {
 		return err
 	}
