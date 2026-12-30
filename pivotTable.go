@@ -1328,6 +1328,9 @@ func (f *File) getPivotTable(sheet, pivotTableXML, pivotCacheRels string) (Pivot
 	if err != nil {
 		return opts, err
 	}
+	if rels == nil {
+		rels = &xlsxRelationships{}
+	}
 	var pivotCacheXML string
 	for _, v := range rels.Relationships {
 		if v.Type == SourceRelationshipPivotCache {
@@ -1343,8 +1346,14 @@ func (f *File) getPivotTable(sheet, pivotTableXML, pivotCacheRels string) (Pivot
 	if err != nil {
 		return opts, err
 	}
+	if pc.CacheSource == nil {
+		return opts, newUnsupportedPivotCacheSourceType("")
+	}
 	if pc.CacheSource.WorksheetSource == nil {
 		return opts, newUnsupportedPivotCacheSourceType(pc.CacheSource.Type)
+	}
+	if pt.Location == nil {
+		return opts, ErrPivotTableLocation
 	}
 	opts = PivotTableOptions{
 		pivotTableXML:    pivotTableXML,

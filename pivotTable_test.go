@@ -469,6 +469,27 @@ func TestPivotTable(t *testing.T) {
 	_, err = f.GetPivotTables("Sheet1")
 	assert.EqualError(t, err, "XML syntax error on line 1: invalid UTF-8")
 	assert.NoError(t, f.Close())
+	// Test get pivot table with a pivot table definition without location
+	f, err = OpenFile(filepath.Join("test", "TestAddPivotTable1.xlsx"))
+	assert.NoError(t, err)
+	f.Pkg.Store("xl/pivotTables/pivotTable1.xml", fmt.Appendf(nil, `<pivotTableDefinition xmlns="%s" name="PivotTable1" cacheId="1"/>`, NameSpaceSpreadSheet.Value))
+	_, err = f.GetPivotTables("Sheet1")
+	assert.Equal(t, ErrPivotTableLocation, err)
+	assert.NoError(t, f.Close())
+	// Test get pivot table with a pivot cache definition without cache source
+	f, err = OpenFile(filepath.Join("test", "TestAddPivotTable1.xlsx"))
+	assert.NoError(t, err)
+	f.Pkg.Store("xl/pivotCache/pivotCacheDefinition1.xml", fmt.Appendf(nil, `<pivotCacheDefinition xmlns="%s" recordCount="0"/>`, NameSpaceSpreadSheet.Value))
+	_, err = f.GetPivotTables("Sheet1")
+	assert.EqualError(t, err, "unsupported pivot table cache source type: ")
+	assert.NoError(t, f.Close())
+	// Test get pivot table without the pivot table relationships part
+	f, err = OpenFile(filepath.Join("test", "TestAddPivotTable1.xlsx"))
+	assert.NoError(t, err)
+	f.Pkg.Delete("xl/pivotTables/_rels/pivotTable1.xml.rels")
+	_, err = f.GetPivotTables("Sheet1")
+	assert.EqualError(t, err, "unsupported pivot table cache source type: ")
+	assert.NoError(t, f.Close())
 	// Test get pivot table with unsupported charset pivot table
 	f, err = OpenFile(filepath.Join("test", "TestAddPivotTable1.xlsx"))
 	assert.NoError(t, err)
