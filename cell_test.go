@@ -1344,6 +1344,11 @@ func TestSetCellIntFunc(t *testing.T) {
 
 func TestSIString(t *testing.T) {
 	assert.Empty(t, xlsxSI{}.String())
+	item := xlsxSI{
+		T: &xlsxT{Val: "Hello"},
+		R: []xlsxR{{T: &xlsxT{Val: ", "}}, {}, {T: &xlsxT{Val: "World"}}},
+	}
+	assert.Equal(t, "Hello, World", item.String())
 }
 
 func TestGetCellStringFunc(t *testing.T) {

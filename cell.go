@@ -160,6 +160,9 @@ func (f *File) SetCellValue(sheet, cell string, value interface{}) error {
 
 // String extracts characters from a string item.
 func (x xlsxSI) String() string {
+	if x.T != nil && len(x.R) == 0 {
+		return bstrUnmarshal(x.T.Val)
+	}
 	var value strings.Builder
 	if x.T != nil {
 		value.WriteString(x.T.Val)

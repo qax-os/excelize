@@ -830,62 +830,65 @@ var (
 // escaped as _x0008_. To store the literal form of an escape sequence, the
 // initial underscore shall itself be escaped (i.e. stored as _x005F_). For
 // example: The string literal _x0008_ would be stored as _x005F_x0008_.
-func bstrUnmarshal(s string) (result string) {
+func bstrUnmarshal(s string) string {
 	if !strings.Contains(s, "_x") {
 		return s
 	}
 	matches, l, cursor := bstrExp.FindAllStringSubmatchIndex(s, -1), len(s), 0
+	if len(matches) == 0 {
+		return s
+	}
+	var result strings.Builder
 	for _, match := range matches {
-		result += s[cursor:match[0]]
+		result.WriteString(s[cursor:match[0]])
 		subStr := s[match[0]:match[1]]
 		if subStr == "_x005F_" {
 			cursor = match[1]
-			result += "_"
+			result.WriteString("_")
 			continue
 		}
-		if bstrExp.MatchString(subStr) {
-			cursor = match[1]
-			v, _ := strconv.Unquote(`"\u` + s[match[0]+2:match[1]-1] + `"`)
-			result += v
-		}
+		cursor = match[1]
+		v, _ := strconv.Unquote(`"\u` + s[match[0]+2:match[1]-1] + `"`)
+		result.WriteString(v)
 	}
 	if cursor < l {
-		result += s[cursor:]
+		result.WriteString(s[cursor:])
 	}
-	return result
+	return result.String()
 }
 
 // bstrMarshal encode the escaped string literal which not permitted in an XML
 // 1.0 document.
-func bstrMarshal(s string) (result string) {
+func bstrMarshal(s string) string {
 	matches, l, cursor := bstrExp.FindAllStringSubmatchIndex(s, -1), len(s), 0
+	if len(matches) == 0 {
+		return s
+	}
+	var result strings.Builder
 	for _, match := range matches {
-		result += s[cursor:match[0]]
+		result.WriteString(s[cursor:match[0]])
 		subStr := s[match[0]:match[1]]
 		if subStr == "_x005F_" {
 			cursor = match[1]
 			if match[1]+6 <= l && bstrEscapeExp.MatchString(s[match[1]:match[1]+6]) {
 				_, err := strconv.Unquote(`"\u` + s[match[1]+1:match[1]+5] + `"`)
 				if err == nil {
-					result += subStr + "x005F" + subStr
+					result.WriteString(subStr + "x005F" + subStr)
 					continue
 				}
 			}
-			result += subStr + "x005F_"
+			result.WriteString(subStr + "x005F_")
 			continue
 		}
-		if bstrExp.MatchString(subStr) {
-			cursor = match[1]
-			if _, err := strconv.Unquote(`"\u` + s[match[0]+2:match[1]-1] + `"`); err == nil {
-				result += "_x005F" + subStr
-				continue
-			}
+		cursor = match[1]
+		if _, err := strconv.Unquote(`"\u` + s[match[0]+2:match[1]-1] + `"`); err == nil {
+			result.WriteString("_x005F" + subStr)
 		}
 	}
 	if cursor < l {
-		result += s[cursor:]
+		result.WriteString(s[cursor:])
 	}
-	return result
+	return result.String()
 }
 
 // floatToFraction converts a float number to a fraction string representation
