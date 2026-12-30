@@ -76,7 +76,7 @@ func (f *File) GetComments(sheet string) ([]Comment, error) {
 	if cmts != nil {
 		for _, cmt := range cmts.CommentList.Comment {
 			comment := Comment{}
-			if cmt.AuthorID < len(cmts.Authors.Author) {
+			if cmt.AuthorID >= 0 && cmt.AuthorID < len(cmts.Authors.Author) {
 				comment.Author = cmts.Authors.Author[cmt.AuthorID]
 			}
 			comment.Cell = cmt.Ref
