@@ -14732,7 +14732,15 @@ func (fn *formulaFuncs) replace(name string, argsList *list.List) formulaArg {
 	if numCharsArg.Type != ArgNumber {
 		return numCharsArg
 	}
+	// REPLACE counts characters, so it works on runes. REPLACEB counts bytes.
+	source := []rune(sourceText)
+	if name == "REPLACEB" {
+		source = nil
+	}
 	sourceTextLen, startIdx := len(sourceText), int(startNumArg.Number)
+	if source != nil {
+		sourceTextLen = len(source)
+	}
 	if startIdx > sourceTextLen {
 		startIdx = sourceTextLen + 1
 	}
@@ -14744,6 +14752,9 @@ func (fn *formulaFuncs) replace(name string, argsList *list.List) formulaArg {
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
 	pre, post := sourceText[:startIdx-1], sourceText[endIdx-1:]
+	if source != nil {
+		pre, post = string(source[:startIdx-1]), string(source[endIdx-1:])
+	}
 	if countUTF16String(pre)+countUTF16String(targetText)+countUTF16String(post) > TotalCellChars {
 		return newErrorFormulaArg(formulaErrorVALUE, fmt.Sprintf("%s function exceeds %d characters", name, TotalCellChars))
 	}

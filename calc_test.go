@@ -2096,6 +2096,8 @@ func TestCalcCellValue(t *testing.T) {
 		"REPLACE(\"second test string\",8,4,\"XXX\")": "second XXX string",
 		"REPLACE(\"text\",5,0,\" and char\")":         "text and char",
 		"REPLACE(\"text\",1,20,\"char and \")":        "char and ",
+		"REPLACE(\"北京站\",2,1,\"海\")":                  "北海站",
+		"REPLACE(\"Ünïcode\",2,2,\"x\")":              "Üxcode",
 		// REPLACEB
 		"REPLACEB(\"test string\",7,3,\"X\")":          "test sXng",
 		"REPLACEB(\"second test string\",8,4,\"XXX\")": "second XXX string",
