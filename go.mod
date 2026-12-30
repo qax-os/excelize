@@ -1,12 +1,22 @@
-module github.com/360EntSecGroup-Skylar/excelize/v2
+module github.com/xuri/excelize/v2
 
-go 1.11
+go 1.26.0
 
 require (
-	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
-	github.com/richardlehane/mscfb v1.0.3
-	github.com/xuri/efp v0.0.0-20201016154823-031c29024257
-	golang.org/x/crypto v0.0.0-20201012173705-84dcc777aaee
-	golang.org/x/net v0.0.0-20201016165138-7b1cca2348c0
-	golang.org/x/text v0.3.3
+	github.com/richardlehane/mscfb v1.0.10
+	github.com/stretchr/testify v1.11.1
+	github.com/tiendc/go-deepcopy v1.7.2
+	github.com/xuri/efp v0.0.3-0.20260924042702-217b81952dec
+	github.com/xuri/nfp v0.0.2-0.20250530014748-2ddeb826f9a9
+	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.48.0
+	golang.org/x/net v0.65.0
+	golang.org/x/text v0.45.0
+)
+
+require (
+	github.com/davecgh/go-spew v1.1.1 // indirect
+	github.com/pmezard/go-difflib v1.0.0 // indirect
+	github.com/richardlehane/msoleps v1.0.6 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
