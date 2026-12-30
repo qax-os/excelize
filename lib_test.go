@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -382,6 +383,34 @@ func TestReadBytes(t *testing.T) {
 	sheet := "xl/worksheets/sheet1.xml"
 	f.tempFiles.Store(sheet, "/d/")
 	assert.Equal(t, []byte{}, f.readBytes(sheet))
+}
+
+func TestReadFile(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	content := bytes.Repeat([]byte("excelize"), 1<<18)
+	w, err := zw.Create("xl/media/image1.png")
+	assert.NoError(t, err)
+	_, err = w.Write(content)
+	assert.NoError(t, err)
+	_, err = zw.CreateRaw(&zip.FileHeader{Name: "docProps/thumbnail.jpeg", UncompressedSize64: 1 << 30})
+	assert.NoError(t, err)
+	assert.NoError(t, zw.Close())
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	assert.NoError(t, err)
+
+	// Test read a part with 2 MB of content
+	got, err := readFile(zr.File[0])
+	assert.NoError(t, err)
+	assert.True(t, bytes.Equal(content, got))
+
+	// Test read an empty part which declares a size of 1 GB
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = readFile(zr.File[1])
+	runtime.ReadMemStats(&after)
+	assert.Equal(t, zip.ErrFormat, err)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(16<<20))
 }
 
 func TestUnzipToTemp(t *testing.T) {
