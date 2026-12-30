@@ -986,13 +986,13 @@ func TestSheetDimension(t *testing.T) {
 	assert.NoError(t, err)
 	tempFile, ok := f.tempFiles.Load("xl/worksheets/sheet1.xml")
 	assert.True(t, ok)
-	assert.NoError(t, os.WriteFile(tempFile.(string), fmt.Appendf(nil, `<worksheet xmlns="%s"><sheetData/></worksheet>`, NameSpaceSpreadSheet.Value), 0o644))
+	assert.NoError(t, os.WriteFile(tempFile.(tempPart).path, fmt.Appendf(nil, `<worksheet xmlns="%s"><sheetData/></worksheet>`, NameSpaceSpreadSheet.Value), 0o644))
 	dimension, err = f.GetSheetDimension("Sheet1")
 	assert.NoError(t, err)
 	assert.Empty(t, dimension)
 
 	// Test get the worksheet dimension in stream mode without sheetData element
-	assert.NoError(t, os.WriteFile(tempFile.(string), fmt.Appendf(nil, `<worksheet xmlns="%s"></worksheet>`, NameSpaceSpreadSheet.Value), 0o644))
+	assert.NoError(t, os.WriteFile(tempFile.(tempPart).path, fmt.Appendf(nil, `<worksheet xmlns="%s"></worksheet>`, NameSpaceSpreadSheet.Value), 0o644))
 	dimension, err = f.GetSheetDimension("Sheet1")
 	assert.NoError(t, err)
 	assert.Empty(t, dimension)

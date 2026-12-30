@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/net/html/charset"
 )
 
@@ -1793,5 +1794,140 @@ func BenchmarkOpenFile(b *testing.B) {
 		if err := f.Close(); err != nil {
 			b.Error(err)
 		}
+	}
+}
+
+func TestOpenBytes(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("test", "Book1.xlsx"))
+	require.NoError(t, err)
+	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+
+	var size int64
+	for _, part := range archive.File {
+		size += part.FileInfo().Size()
+	}
+
+	for _, test := range []struct {
+		name   string
+		limit  int64
+		subdir string
+	}{
+		{name: "at limit", limit: size},
+		{name: "over limit", limit: size - 1},
+		{name: "unavailable temporary directory", limit: size, subdir: "missing"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := workbookTempDir(t)
+			options := Options{TmpDir: filepath.Join(dir, test.subdir), UnzipSizeLimit: test.limit, UnzipXMLSizeLimit: 1}
+
+			book, err := OpenBytes(data, options)
+			if test.limit < size {
+				require.EqualError(t, err, newUnzipSizeLimitError(test.limit).Error())
+				require.Nil(t, book)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			for _, name := range []string{defaultXMLPathSheet, defaultXMLPathSharedStrings} {
+				part, onDisk := book.tempFiles.Load(name)
+				require.Equal(t, test.subdir == "", onDisk, name)
+
+				if onDisk {
+					require.Equal(t, filepath.Clean(dir), filepath.Dir(part.(tempPart).path))
+				}
+
+				_, cached := book.Pkg.Load(name)
+				require.NotEqual(t, onDisk, cached, name)
+			}
+
+			require.NoError(t, book.Close())
+		})
+	}
+}
+
+func TestOpenBytesZipEntries(t *testing.T) {
+	t.Parallel()
+
+	sheet := "<worksheet><sheetData/></worksheet>" + strings.Repeat(" ", bytes.MinRead)
+
+	source, err := zip.OpenReader(filepath.Join("test", "Book1.xlsx"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, source.Close()) })
+
+	for _, test := range []struct {
+		name      string
+		path      string
+		crc       uint32
+		method    uint16
+		duplicate bool
+		suffix    string
+		wantErr   error
+	}{
+		{name: "optional part", path: "docProps/app.xml", crc: 1, wantErr: zip.ErrChecksum},
+		{name: "worksheet", path: defaultXMLPathSheet, crc: 1, wantErr: zip.ErrChecksum},
+		{name: "duplicate sheet without checksum", path: defaultXMLPathSheet, duplicate: true},
+		{name: "extra byte", path: defaultXMLPathSheet, suffix: " ", wantErr: zip.ErrFormat},
+		{name: "shared strings with directory attribute", path: defaultXMLPathSharedStrings},
+		{name: "unsupported compression", path: defaultXMLPathSheet, method: math.MaxUint16, wantErr: zip.ErrAlgorithm},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+
+			writer := zip.NewWriter(&buf)
+
+			for _, entry := range source.File {
+				if test.duplicate || entry.Name != test.path {
+					require.NoError(t, writer.Copy(entry))
+				}
+			}
+
+			content := sheet
+
+			header := zip.FileHeader{Name: test.path, Method: test.method, CRC32: test.crc}
+			if test.path == defaultXMLPathSharedStrings {
+				header.SetMode(os.ModeDir | 0o755)
+
+				content = "<sst/>"
+			}
+
+			header.CompressedSize64 = uint64(len(content) + len(test.suffix))
+			header.UncompressedSize64 = uint64(len(content))
+			dst, err := writer.CreateRaw(&header)
+			require.NoError(t, err)
+			_, err = io.WriteString(dst, content+test.suffix)
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+
+			opts := Options{TmpDir: workbookTempDir(t), UnzipXMLSizeLimit: 1}
+			book, err := OpenBytes(buf.Bytes(), opts)
+			require.ErrorIs(t, err, test.wantErr)
+
+			if test.wantErr == nil {
+				_, onDisk := book.tempFiles.Load(test.path)
+				require.True(t, onDisk)
+
+				saved, err := book.WriteToBufferAndClose()
+				require.NoError(t, err)
+				require.Equal(t, []byte(content), workbookParts(t, saved.Bytes())[test.path])
+			} else {
+				require.Nil(t, book)
+			}
+
+			if test.crc != 0 || test.suffix != "" {
+				legacy, err := OpenReader(&buf, opts)
+				require.NoError(t, err)
+				require.Equal(t, []byte(content), legacy.readBytes(test.path))
+				require.NoError(t, legacy.Close())
+			}
+		})
 	}
 }

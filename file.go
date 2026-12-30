@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -98,7 +99,7 @@ func (f *File) Close() error {
 	}
 	f.streams = nil
 	f.tempFiles.Range(func(k, v interface{}) bool {
-		if err := os.Remove(v.(string)); err != nil && firstErr == nil {
+		if err := os.Remove(v.(tempPart).path); err != nil && firstErr == nil {
 			firstErr = err
 		}
 		return true
@@ -137,10 +138,40 @@ func (f *File) WriteTo(w io.Writer, opts ...Options) (int64, error) {
 // WriteToBuffer provides a function to get bytes.Buffer from the saved file,
 // and it allocates space in memory. Be careful when the file size is large.
 func (f *File) WriteToBuffer() (*bytes.Buffer, error) {
-	buf := new(bytes.Buffer)
+	return f.writeToBuffer(false)
+}
+
+// WriteToBufferAndClose streams unchanged worksheets and shared strings from
+// disk and closes the workbook even on failure. A non-nil buffer is complete,
+// even if cleanup failed. The workbook must not be used again.
+func (f *File) WriteToBufferAndClose() (buf *bytes.Buffer, err error) {
+	defer closeWithError(f.Close, &err)
+
+	buf, err = f.writeToBuffer(true)
+	if err != nil {
+		return nil, err
+	}
+
+	// Edits or stronger compression can leave most of the reservation unused.
+	if buf.Len() < buf.Cap()/2 {
+		return bytes.NewBuffer(bytes.Clone(buf.Bytes())), nil
+	}
+
+	return buf, nil
+}
+
+func (f *File) writeToBuffer(streamTemp bool) (*bytes.Buffer, error) {
+	var data []byte
+
+	if streamTemp && f.zipSizeHint <= math.MaxInt/2 {
+		// Leave 1% for metadata and small differences in compression.
+		data = make([]byte, 0, f.zipSizeHint+f.zipSizeHint/100)
+	}
+
+	buf := bytes.NewBuffer(data)
 	zw := f.ZipWriter(buf)
 
-	if err := f.writeToZip(zw); err != nil {
+	if err := f.writeToZip(zw, streamTemp); err != nil {
 		_ = zw.Close()
 		return buf, err
 	}
@@ -160,7 +191,7 @@ func (f *File) WriteToBuffer() (*bytes.Buffer, error) {
 }
 
 // writeToZip provides a function to write to ZipWriter.
-func (f *File) writeToZip(zw ZipWriter) error {
+func (f *File) writeToZip(zw ZipWriter, streamTemp bool) error {
 	f.zip64Entries = nil
 	f.calcChainWriter()
 	f.commentsWriter()
@@ -171,18 +202,24 @@ func (f *File) writeToZip(zw ZipWriter) error {
 	f.workBookWriter()
 	f.workSheetWriter()
 	f.relsWriter()
-	_ = f.sharedStringsLoader()
-	f.sharedStringsWriter()
+	// Reading a cell can leave an empty SharedStrings placeholder for an on-disk table.
+	if _, onDisk := f.tempFiles.Load(defaultXMLPathSharedStrings); !streamTemp || !onDisk {
+		_ = f.sharedStringsLoader()
+		f.sharedStringsWriter()
+	}
+
 	f.styleSheetWriter()
 	f.themeWriter()
 
 	if err := f.writeStreamsToZip(zw); err != nil {
 		return err
 	}
-	if err := f.writePartsToZip(zw); err != nil {
+
+	if err := f.writePartsToZip(zw, streamTemp); err != nil {
 		return err
 	}
-	return f.writeTempFilesToZip(zw)
+
+	return f.writeTempFilesToZip(zw, streamTemp)
 }
 
 // writeStreamsToZip provides a function to write the stream writers raw data to
@@ -202,16 +239,15 @@ func (f *File) writeStreamsToZip(zw ZipWriter) error {
 		if err != nil {
 			return err
 		}
-		if written > math.MaxUint32 {
-			f.zip64Entries = append(f.zip64Entries, path)
-		}
+
+		f.recordZip64Entry(path, written)
 	}
 	return nil
 }
 
 // writePartsToZip provides a function to write the in-memory package parts
 // (except the stream parts) to ZipWriter.
-func (f *File) writePartsToZip(zw ZipWriter) error {
+func (f *File) writePartsToZip(zw ZipWriter, streamTemp bool) error {
 	var files []string
 	f.Pkg.Range(func(path, content interface{}) bool {
 		if _, ok := f.streams[path.(string)]; ok {
@@ -221,18 +257,28 @@ func (f *File) writePartsToZip(zw ZipWriter) error {
 		return true
 	})
 	sort.Sort(sort.Reverse(sort.StringSlice(files)))
+
+	if streamTemp {
+		// Keep an xl/ entry visible to readers inspecting the first 512 bytes.
+		const prefixSize, headerSize = 512, 30
+
+		for i, path := range files {
+			if strings.HasPrefix(path, "xl/") && len(path) <= prefixSize-headerSize {
+				files[0], files[i] = files[i], files[0]
+
+				break
+			}
+		}
+	}
+
 	for _, path := range files {
 		fi, err := zw.Create(path)
 		if err != nil {
 			return err
 		}
 		content, _ := f.Pkg.Load(path)
-		n, err := fi.Write(content.([]byte))
-		if err != nil {
+		if err = f.writeZipBytes(fi, path, content.([]byte)); err != nil {
 			return err
-		}
-		if int64(n) > math.MaxUint32 {
-			f.zip64Entries = append(f.zip64Entries, path)
 		}
 	}
 	return nil
@@ -240,9 +286,12 @@ func (f *File) writePartsToZip(zw ZipWriter) error {
 
 // writeTempFilesToZip provides a function to write the temporary files that are
 // not already stored in the package to ZipWriter.
-func (f *File) writeTempFilesToZip(zw ZipWriter) error {
+func (f *File) writeTempFilesToZip(zw ZipWriter, streamTemp bool) error {
 	var tempFiles []string
-	f.tempFiles.Range(func(path, content interface{}) bool {
+	f.tempFiles.Range(func(path, _ any) bool {
+		if _, ok := f.streams[path.(string)]; ok || path == defaultTempFileSST {
+			return true
+		}
 		if _, ok := f.Pkg.Load(path); ok {
 			return true
 		}
@@ -255,15 +304,49 @@ func (f *File) writeTempFilesToZip(zw ZipWriter) error {
 		if err != nil {
 			return err
 		}
-		n, err := fi.Write(f.readBytes(path))
+
+		if !streamTemp {
+			if err = f.writeZipBytes(fi, path, f.readBytes(path)); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		entry, ok := f.tempFiles.Load(path)
+		if !ok {
+			return os.ErrNotExist
+		}
+
+		written, err := entry.(tempPart).writeTo(fi)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to write ZIP entry %q: %w", path, err)
 		}
-		if int64(n) > math.MaxUint32 {
-			f.zip64Entries = append(f.zip64Entries, path)
-		}
+
+		f.recordZip64Entry(path, written)
 	}
 	return nil
+}
+
+func (f *File) writeZipBytes(dst io.Writer, path string, data []byte) error {
+	n, err := dst.Write(data)
+	if err != nil {
+		return err
+	}
+
+	if n < len(data) {
+		return io.ErrShortWrite
+	}
+
+	f.recordZip64Entry(path, int64(n))
+
+	return nil
+}
+
+func (f *File) recordZip64Entry(path string, size int64) {
+	if size >= math.MaxUint32 {
+		f.zip64Entries = append(f.zip64Entries, path)
+	}
 }
 
 // writeZip64LFH function sets the ZIP version to 0x2D (45) in the Local File

@@ -380,7 +380,7 @@ func TestTruncateUTF16Units(t *testing.T) {
 func TestReadBytes(t *testing.T) {
 	f := &File{tempFiles: sync.Map{}}
 	sheet := "xl/worksheets/sheet1.xml"
-	f.tempFiles.Store(sheet, "/d/")
+	f.tempFiles.Store(sheet, tempPart{path: "/d/"})
 	assert.Equal(t, []byte{}, f.readBytes(sheet))
 }
 
@@ -427,6 +427,7 @@ func TestFloat2Frac(t *testing.T) {
 func TestCheckFileSize(t *testing.T) {
 	f := NewFile()
 	assert.NoError(t, f.checkFileSize(1, 1))
+	assert.EqualError(t, f.checkFileSize(1, -1), newUnzipSizeLimitError(UnzipSizeLimit).Error())
 	assert.EqualError(t, f.checkFileSize(UnzipSizeLimit+1, 1), newUnzipSizeLimitError(UnzipSizeLimit).Error())
 	assert.EqualError(t, f.checkFileSize(1, UnzipSizeLimit+1), newUnzipSizeLimitError(UnzipSizeLimit).Error())
 	assert.EqualError(t, f.checkFileSize(-1, 1), newUnzipSizeLimitError(UnzipSizeLimit).Error())

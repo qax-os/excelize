@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -104,8 +105,9 @@ func TestWriteTo(t *testing.T) {
 		f, buf := File{tempFiles: sync.Map{}}, bytes.Buffer{}
 		f.SetZipWriter(func(w io.Writer) ZipWriter { return zip.NewWriter(w) })
 		const maxUint16 = 1<<16 - 1
-		f.tempFiles.Store("s", "")
-		f.tempFiles.Store(strings.Repeat("s", maxUint16+1), "")
+
+		f.tempFiles.Store("s", tempPart{})
+		f.tempFiles.Store(strings.Repeat("s", maxUint16+1), tempPart{})
 		_, err := f.WriteTo(bufio.NewWriter(&buf))
 		assert.EqualError(t, err, "zip: FileHeader.Name too long")
 	}
@@ -206,7 +208,7 @@ func TestWriteTo(t *testing.T) {
 		tmp, err := os.CreateTemp("", "excelize-test-*")
 		assert.NoError(t, err)
 		assert.NoError(t, tmp.Close())
-		f.tempFiles.Store("xl/worksheets/sheet2.xml", tmp.Name())
+		f.tempFiles.Store("xl/worksheets/sheet2.xml", tempPart{path: tmp.Name()})
 		f.SetZipWriter(func(w io.Writer) ZipWriter {
 			return &errZipWriter{
 				createFunc: func(name string) (io.Writer, error) {
@@ -229,7 +231,8 @@ func TestWriteTo(t *testing.T) {
 			assert.NoError(t, err)
 			assert.NoError(t, tmp.Close())
 			defer assert.NoError(t, os.Remove(tmp.Name()))
-			f.tempFiles.Store(name, tmp.Name())
+
+			f.tempFiles.Store(name, tempPart{path: tmp.Name()})
 		}
 		f.SetZipWriter(func(w io.Writer) ZipWriter {
 			return &errZipWriter{
@@ -269,7 +272,7 @@ func TestWriteTempFilesToZip(t *testing.T) {
 	tmp := filepath.Join(t.TempDir(), "sheet2.xml")
 	require.NoError(t, os.WriteFile(tmp, []byte("test data"), 0o600))
 	f := NewFile()
-	f.tempFiles.Store(path, tmp)
+	f.tempFiles.Store(path, tempPart{path: tmp})
 	t.Cleanup(func() {
 		assert.NoError(t, f.Close())
 	})
@@ -278,13 +281,13 @@ func TestWriteTempFilesToZip(t *testing.T) {
 			return &errWriter{writeN: math.MaxUint32 + 1}, nil
 		},
 	}
-	require.NoError(t, f.writeTempFilesToZip(zw))
+	require.NoError(t, f.writeTempFilesToZip(zw, false))
 	assert.Equal(t, []string{path}, f.zip64Entries)
 }
 
 func TestClose(t *testing.T) {
 	f := NewFile()
-	f.tempFiles.Store("/d/", "/d/")
+	f.tempFiles.Store("/d/", tempPart{path: "/d/"})
 	require.Error(t, f.Close())
 }
 
@@ -347,7 +350,7 @@ func TestZip64(t *testing.T) {
 		tmp, err := os.CreateTemp(os.TempDir(), "excelize-")
 		assert.NoError(t, err)
 		assert.NoError(t, tmp.Truncate(math.MaxUint32+1))
-		f.tempFiles.Store("xl/worksheets/sheet1.xml", tmp.Name())
+		f.tempFiles.Store("xl/worksheets/sheet1.xml", tempPart{path: tmp.Name()})
 		assert.NoError(t, tmp.Close())
 		_, err = f.WriteToBuffer()
 		assert.NoError(t, err)
@@ -365,13 +368,277 @@ func TestRemoveTempFiles(t *testing.T) {
 	f := NewFile()
 	// Fill the tempFiles map with non-existing files
 	for i := range 1000 {
-		f.tempFiles.Store(strconv.Itoa(i), "/hopefully not existing")
+		f.tempFiles.Store(strconv.Itoa(i), tempPart{path: "/hopefully not existing"})
 	}
-	f.tempFiles.Store("existing", tmpName)
+
+	f.tempFiles.Store("existing", tempPart{path: tmpName})
 
 	require.Error(t, f.Close())
 	if _, err := os.Stat(tmpName); err == nil {
 		t.Errorf("temp file %q still exist", tmpName)
 		assert.NoError(t, os.Remove(tmpName))
 	}
+}
+
+func workbookTempDir(t *testing.T) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.Empty(t, entries)
+	})
+
+	return dir
+}
+
+func openTempWorkbook(t *testing.T) *File {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join("test", "Book1.xlsx"))
+	require.NoError(t, err)
+
+	before := sha256.Sum256(data)
+	book, err := OpenBytes(data, Options{TmpDir: workbookTempDir(t), UnzipXMLSizeLimit: 1})
+	require.NoError(t, err)
+	require.Equal(t, before, sha256.Sum256(data))
+	clear(data)
+	require.NoError(t, book.SetDocProps(&DocProperties{Title: "updated"}))
+
+	return book
+}
+
+func workbookParts(t *testing.T, data []byte) map[string][]byte {
+	t.Helper()
+
+	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+
+	parts := make(map[string][]byte, len(archive.File))
+	for _, part := range archive.File {
+		require.NotEqual(t, defaultTempFileSST, part.Name)
+		require.NotContains(t, parts, part.Name)
+
+		parts[part.Name], err = fs.ReadFile(archive, part.Name)
+		require.NoError(t, err)
+	}
+
+	return parts
+}
+
+func TestWriteToBufferAndClose(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("test", "Book1.xlsx"))
+	require.NoError(t, err)
+	original := workbookParts(t, data)
+
+	for _, test := range []struct {
+		name         string
+		want         string
+		editsStrings bool
+		prepare      func(*testing.T, *File)
+	}{
+		{name: "unchanged", want: "Monitor"},
+		{name: "read", want: "Monitor", prepare: func(t *testing.T, book *File) {
+			rows, err := book.GetRows("Sheet2")
+			require.NoError(t, err)
+			require.Equal(t, "Monitor", rows[0][0])
+			require.NotNil(t, book.sharedStringTemp)
+		}},
+		{name: "edited", want: "edited", editsStrings: true, prepare: func(t *testing.T, book *File) {
+			require.NoError(t, book.SetCellStr("Sheet2", "A1", "edited"))
+		}},
+		{name: "stream", want: "stream", prepare: func(t *testing.T, book *File) {
+			stream, err := book.NewStreamWriter("Sheet2")
+			require.NoError(t, err)
+			require.NoError(t, stream.SetRow("A1", []any{"stream"}))
+			require.NoError(t, stream.Flush())
+			book.Pkg.Store("xl/worksheets/sheet2.xml", []byte("stale"))
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			book := openTempWorkbook(t)
+			book.Pkg.Store("z/report.xml", []byte("<report/>"))
+			book.Pkg.Store("xl/zz"+strings.Repeat("x", 512), []byte("<extra/>"))
+
+			if test.prepare != nil {
+				test.prepare(t, book)
+			}
+
+			result, err := book.WriteToBufferAndClose()
+			require.NoError(t, err)
+
+			saved := workbookParts(t, result.Bytes())
+			require.Contains(t, saved, "z/report.xml")
+			require.True(t, bytes.HasPrefix(result.Bytes()[30:], []byte("xl/")))
+			require.False(t, bytes.HasPrefix(result.Bytes()[30:], []byte("xl/zz")))
+
+			for _, path := range []string{defaultXMLPathSheet, defaultXMLPathSharedStrings} {
+				if path == defaultXMLPathSharedStrings && test.editsStrings {
+					continue
+				}
+
+				require.Equal(t, original[path], saved[path])
+				_, cached := book.Pkg.Load(path)
+				require.False(t, cached, path)
+			}
+
+			checkSavedWorkbook(t, result, test.want)
+		})
+	}
+}
+
+func checkSavedWorkbook(t *testing.T, result *bytes.Buffer, want string) {
+	t.Helper()
+
+	book, err := OpenReader(result)
+	require.NoError(t, err)
+
+	defer func() { assert.NoError(t, book.Close()) }()
+
+	props, err := book.GetDocProps()
+	require.NoError(t, err)
+	require.Equal(t, "updated", props.Title)
+
+	value, err := book.GetCellValue("Sheet2", "A1")
+	require.NoError(t, err)
+	require.Equal(t, want, value)
+}
+
+func TestWriteToBufferKeepsCachedParts(t *testing.T) {
+	t.Parallel()
+
+	book := openTempWorkbook(t)
+	_, err := book.GetRows("Sheet2")
+	require.NoError(t, err)
+
+	stringsPart, ok := book.tempFiles.Load(defaultXMLPathSharedStrings)
+	require.True(t, ok)
+	require.NotEmpty(t, book.readBytes(defaultXMLPathSharedStrings))
+	require.NoError(t, os.Remove(stringsPart.(tempPart).path))
+
+	first, err := book.WriteToBuffer()
+	require.NoError(t, err)
+	checkSavedWorkbook(t, first, "Monitor")
+
+	sheet, ok := book.tempFiles.Load("xl/worksheets/sheet2.xml")
+	require.True(t, ok)
+	require.NoError(t, os.Remove(sheet.(tempPart).path))
+	require.NoError(t, book.UngroupSheets())
+
+	second, err := book.WriteToBufferAndClose()
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NotNil(t, second)
+	checkSavedWorkbook(t, second, "Monitor")
+}
+
+func TestWriteToBufferAndCloseErrors(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name   string
+		path   string
+		damage func(*testing.T, tempPart)
+		want   error
+	}{
+		{name: "missing", path: defaultXMLPathSheet, want: os.ErrNotExist, damage: func(t *testing.T, part tempPart) {
+			require.NoError(t, os.Remove(part.path))
+		}},
+		{name: "truncated", path: defaultXMLPathSharedStrings, want: io.ErrUnexpectedEOF, damage: func(t *testing.T, part tempPart) {
+			require.NoError(t, os.Truncate(part.path, 1))
+		}},
+		{name: "grown", path: defaultXMLPathSheet, want: zip.ErrFormat, damage: func(t *testing.T, part tempPart) {
+			require.NoError(t, os.Truncate(part.path, part.size+1024))
+
+			var dst bytes.Buffer
+
+			_, err := part.writeTo(&dst)
+			require.ErrorIs(t, err, zip.ErrFormat)
+			require.LessOrEqual(t, int64(dst.Len()), part.size+1)
+		}},
+		{name: "corrupt", path: defaultXMLPathSheet, want: zip.ErrChecksum, damage: func(t *testing.T, part tempPart) {
+			require.NoError(t, os.WriteFile(part.path, make([]byte, part.size), 0o600))
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			book := openTempWorkbook(t)
+			entry, ok := book.tempFiles.Load(test.path)
+			require.True(t, ok)
+			test.damage(t, entry.(tempPart))
+
+			result, err := book.WriteToBufferAndClose()
+			require.ErrorIs(t, err, test.want)
+			require.ErrorContains(t, err, test.path)
+			require.Nil(t, result)
+		})
+	}
+}
+
+func TestWriteToBufferAndCloseShortWrite(t *testing.T) {
+	t.Parallel()
+
+	for _, part := range []string{defaultXMLPathWorkbook, defaultXMLPathSheet, defaultXMLPathSharedStrings} {
+		t.Run(part, func(t *testing.T) {
+			t.Parallel()
+
+			book := openTempWorkbook(t)
+
+			book.SetZipWriter(func(io.Writer) ZipWriter {
+				return &errZipWriter{createFunc: func(name string) (io.Writer, error) {
+					if name == part {
+						return &errWriter{}, nil
+					}
+
+					return io.Discard, nil
+				}}
+			})
+
+			result, err := book.WriteToBufferAndClose()
+			require.ErrorIs(t, err, io.ErrShortWrite)
+			require.Nil(t, result)
+		})
+	}
+}
+
+func TestWriteToBufferAndClosePanic(t *testing.T) {
+	t.Parallel()
+
+	book := openTempWorkbook(t)
+	book.SetZipWriter(func(io.Writer) ZipWriter {
+		panic("writer failed")
+	})
+
+	require.PanicsWithValue(t, "writer failed", func() {
+		_, _ = book.WriteToBufferAndClose()
+	})
+}
+
+func TestWriteToBufferAndCloseShrunkArchive(t *testing.T) {
+	t.Parallel()
+
+	book := NewFile()
+	book.zipSizeHint = 1 << 20
+	saved, err := book.WriteToBufferAndClose()
+	require.NoError(t, err)
+	require.Less(t, saved.Cap(), 2*saved.Len())
+}
+
+func TestRecordZip64Entry(t *testing.T) {
+	t.Parallel()
+
+	book := NewFile()
+	book.recordZip64Entry("below", math.MaxUint32-1)
+	book.recordZip64Entry("exact", math.MaxUint32)
+	book.recordZip64Entry("above", math.MaxUint32+1)
+	require.Equal(t, []string{"exact", "above"}, book.zip64Entries)
+
+	_, err := book.WriteToBufferAndClose()
+	require.NoError(t, err)
+	require.Empty(t, book.zip64Entries)
 }

@@ -16,7 +16,9 @@ import (
 	"bytes"
 	"container/list"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"math"
 	"os"
@@ -34,14 +36,25 @@ func (f *File) checkFileSize(fileSize, unzipSize int64) error {
 	if f.options.UnzipSizeLimit < 0 || uint64(f.options.UnzipSizeLimit) < uint64(fileSize) || fileSize < 0 {
 		return newUnzipSizeLimitError(f.options.UnzipSizeLimit)
 	}
-	if unzipSize > f.options.UnzipSizeLimit {
+
+	if unzipSize < 0 || unzipSize > f.options.UnzipSizeLimit {
 		return newUnzipSizeLimitError(f.options.UnzipSizeLimit)
 	}
 	return nil
 }
 
+type tempPart struct {
+	path     string
+	size     int64
+	checksum uint32
+}
+
 // ReadZipReader extract spreadsheet with given options.
 func (f *File) ReadZipReader(r *zip.Reader) (map[string][]byte, int, error) {
+	return f.readZipReader(r, false)
+}
+
+func (f *File) readZipReader(r *zip.Reader, strict bool) (map[string][]byte, int, error) {
 	var (
 		err     error
 		docPart = map[string]string{
@@ -59,59 +72,102 @@ func (f *File) ReadZipReader(r *zip.Reader) (map[string][]byte, int, error) {
 			return fileList, worksheets, err
 		}
 		fileName := strings.ReplaceAll(v.Name, "\\", "/")
-		if partName, ok := docPart[strings.ToLower(fileName)]; ok {
+
+		lowerName := strings.ToLower(fileName)
+		if partName, ok := docPart[lowerName]; ok {
 			fileName = partName
 		}
-		if strings.EqualFold(fileName, defaultXMLPathSharedStrings) && fileSize > f.options.UnzipXMLSizeLimit {
-			tempFile, err := f.unzipToTemp(v)
-			if tempFile != "" {
-				f.tempFiles.Store(fileName, tempFile)
-			}
+
+		isSheet := strings.HasPrefix(lowerName, "xl/worksheets/sheet")
+		if isSheet {
+			worksheets++
+		}
+
+		onDisk := strings.EqualFold(fileName, defaultXMLPathSharedStrings) || (isSheet && !v.FileInfo().IsDir())
+		if onDisk && fileSize > f.options.UnzipXMLSizeLimit {
+			var part tempPart
+
+			part, err = f.unzipToTemp(v)
 			if err == nil {
+				if old, loaded := f.tempFiles.Swap(fileName, part); loaded {
+					_ = os.Remove(old.(tempPart).path)
+				}
+
 				continue
 			}
-		}
-		if strings.HasPrefix(strings.ToLower(fileName), "xl/worksheets/sheet") {
-			worksheets++
-			if fileSize > f.options.UnzipXMLSizeLimit && !v.FileInfo().IsDir() {
-				tempFile, err := f.unzipToTemp(v)
-				if tempFile != "" {
-					f.tempFiles.Store(fileName, tempFile)
-				}
-				if err == nil {
-					continue
-				}
+
+			// Only retry filesystem failures in memory when validating ZIP entries.
+			if _, ok := errors.AsType[*os.PathError](err); strict && !ok {
+				return nil, 0, err
 			}
 		}
-		if fileList[fileName], err = readFile(v); err != nil {
+
+		if fileList[fileName], err = readFile(v, strict); err != nil {
 			return nil, 0, err
 		}
 	}
 	return fileList, worksheets, nil
 }
 
-// unzipToTemp extracts a ZIP entry to a temporary file. The caller must remove
-// the returned file, even when an error is returned.
-func (f *File) unzipToTemp(zipFile *zip.File) (string, error) {
+func (f *File) unzipToTemp(zipFile *zip.File) (part tempPart, err error) {
 	tmp, err := os.CreateTemp(f.options.TmpDir, "excelize-")
 	if err != nil {
-		return "", err
+		return tempPart{}, err
 	}
-	rc, err := zipFile.Open()
+	defer func() {
+		closeWithError(tmp.Close, &err)
+
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+
+	src, err := zipFile.Open()
 	if err != nil {
-		_ = tmp.Close()
-		return tmp.Name(), err
+		return tempPart{}, err
 	}
-	if _, err = io.Copy(tmp, rc); err != nil {
-		_ = rc.Close()
-		_ = tmp.Close()
-		return tmp.Name(), err
+	defer closeWithError(src.Close, &err)
+
+	// archive/zip validates non-zero CRCs while reading the entry.
+	part = tempPart{path: tmp.Name(), checksum: zipFile.CRC32}
+	if part.checksum != 0 {
+		part.size, err = io.Copy(tmp, src)
+
+		return part, err
 	}
-	if err = rc.Close(); err != nil {
-		_ = tmp.Close()
-		return tmp.Name(), err
+
+	checksum := crc32.NewIEEE()
+	part.size, err = io.Copy(io.MultiWriter(tmp, checksum), src)
+	part.checksum = checksum.Sum32()
+
+	return part, err
+}
+
+func (part tempPart) writeTo(dst io.Writer) (n int64, err error) {
+	src, err := os.Open(part.path)
+	if err != nil {
+		return 0, err
 	}
-	return tmp.Name(), tmp.Close()
+	defer closeWithError(src.Close, &err)
+
+	// One extra byte detects growth without copying an unbounded tail.
+	checksum := crc32.NewIEEE()
+
+	n, err = io.Copy(io.MultiWriter(dst, checksum), io.LimitReader(src, part.size+1))
+	if err != nil {
+		return 0, err
+	}
+
+	switch {
+	case n < part.size:
+		return 0, io.ErrUnexpectedEOF
+	case n > part.size:
+		return 0, zip.ErrFormat
+	case checksum.Sum32() != part.checksum:
+		return 0, zip.ErrChecksum
+	}
+
+	return n, nil
 }
 
 // readXML provides a function to read XML content as bytes.
@@ -147,8 +203,8 @@ func (f *File) readTemp(name string) (file *os.File, err error) {
 	if !ok {
 		return
 	}
-	file, err = os.Open(path.(string))
-	return
+
+	return os.Open(path.(tempPart).path)
 }
 
 // saveFileList provides a function to update given file content in file list
@@ -157,16 +213,36 @@ func (f *File) saveFileList(name string, content []byte) {
 	f.Pkg.Store(name, append([]byte(xml.Header), content...))
 }
 
-// Read file content as string in an archive file.
-func readFile(file *zip.File) ([]byte, error) {
+func readFile(file *zip.File, strict bool) (data []byte, err error) {
+	if file.UncompressedSize64 > uint64(math.MaxInt-bytes.MinRead) {
+		return nil, bytes.ErrTooLarge
+	}
+
 	rc, err := file.Open()
 	if err != nil {
 		return nil, err
 	}
-	dat := make([]byte, 0, file.FileInfo().Size())
-	buff := bytes.NewBuffer(dat)
-	_, _ = io.Copy(buff, rc)
-	return buff.Bytes(), rc.Close()
+	defer closeWithError(rc.Close, &err)
+
+	// A larger first read can discard partial data from malformed entries.
+	// Only reserve room for the EOF read when rejecting such entries.
+	size := int(file.UncompressedSize64)
+	if strict {
+		size += bytes.MinRead
+	}
+
+	buf := bytes.NewBuffer(make([]byte, 0, size))
+	if _, err = buf.ReadFrom(rc); strict && err != nil {
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
+}
+
+func closeWithError(closeFn func() error, err *error) {
+	if closeErr := closeFn(); *err == nil {
+		*err = closeErr
+	}
 }
 
 // SplitCellName splits cell name to column name and row number.
