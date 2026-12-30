@@ -14,6 +14,7 @@ package excelize
 import (
 	"bytes"
 	"encoding/xml"
+	"hash/maphash"
 	"image"
 	"io"
 	"math"
@@ -22,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // PictureInsertType defines the type of the picture has been inserted into the
@@ -273,13 +275,13 @@ func (f *File) AddPictureFromBytes(sheet, cell string, pic *Picture) error {
 	f.mu.Unlock()
 	ws.mu.Lock()
 	// Add first picture for given sheet, create xl/drawings/ and xl/drawings/_rels/ folder.
-	drawingID := f.countDrawings() + 1
-	drawingXML := "xl/drawings/drawing" + strconv.Itoa(drawingID) + ".xml"
-	drawingID, drawingXML = f.prepareDrawing(ws, drawingID, sheet, drawingXML)
+	drawingID, drawingXML := f.prepareDrawing(ws, sheet)
 	drawingRels := "xl/drawings/_rels/drawing" + strconv.Itoa(drawingID) + ".xml.rels"
-	mediaStr := ".." + strings.TrimPrefix(f.addMedia(pic.File, ext), "xl")
+	media, isNew := f.addMedia(pic.File, ext)
+	mediaStr := ".." + strings.TrimPrefix(media, "xl")
 	var drawingRID int
-	if rels, _ := f.relsReader(drawingRels); rels != nil {
+	// A newly stored media file is not referenced by any relationship yet.
+	if rels, _ := f.relsReader(drawingRels); rels != nil && !isNew {
 		for _, rel := range rels.Relationships {
 			if rel.Type == SourceRelationshipImage && rel.Target == mediaStr {
 				drawingRID, _ = strconv.Atoi(strings.TrimPrefix(rel.ID, "rId"))
@@ -472,41 +474,76 @@ func (f *File) addDrawingPicture(sheet, drawingXML, cell, ext string, rID, hyper
 	return err
 }
 
-// countMedia provides a function to get media files count storage in the
-// folder xl/media/image.
-func (f *File) countMedia() int {
-	count := 0
+// mediaIndex directly maps the hash of media file content to the media file
+// paths in the folder xl/media/image, and records the next media file number.
+type mediaIndex struct {
+	mu     sync.Mutex
+	seed   maphash.Seed
+	hashes map[uint64][]string
+	next   int
+}
+
+// mediaIndexReader provides a function to get the pointer to the media index
+// after build it by scanning the media files in the folder xl/media/image once.
+func (f *File) mediaIndexReader() *mediaIndex {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mediaIndex != nil {
+		return f.mediaIndex
+	}
+	idx := &mediaIndex{seed: maphash.MakeSeed(), hashes: map[uint64][]string{}, next: 1}
 	f.Pkg.Range(func(k, v interface{}) bool {
-		if strings.Contains(k.(string), "xl/media/image") {
-			count++
+		if !strings.HasPrefix(k.(string), "xl/media/image") {
+			return true
+		}
+		hash := maphash.Bytes(idx.seed, v.([]byte))
+		idx.hashes[hash] = append(idx.hashes[hash], k.(string))
+		num, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(k.(string), "xl/media/image"), filepath.Ext(k.(string))))
+		if err == nil && num >= idx.next {
+			idx.next = num + 1
 		}
 		return true
 	})
-	return count
+	f.mediaIndex = idx
+	return idx
 }
 
 // addMedia provides a function to add a picture into folder xl/media/image by
 // given file and extension name. Duplicate images are only actually stored once
-// and drawings that use it will reference the same image.
-func (f *File) addMedia(file []byte, ext string) string {
-	count := f.countMedia()
+// and drawings that use it will reference the same image. The second returned
+// value is true when the picture has been stored as a new media file.
+func (f *File) addMedia(file []byte, ext string) (string, bool) {
+	idx := f.mediaIndexReader()
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	hash := maphash.Bytes(idx.seed, file)
 	var name string
-	f.Pkg.Range(func(k, existing interface{}) bool {
-		if !strings.HasPrefix(k.(string), "xl/media/image") {
-			return true
+	media := idx.hashes[hash][:0]
+	for _, path := range idx.hashes[hash] {
+		existing, ok := f.Pkg.Load(path)
+		if !ok {
+			// Skip the media file which has been deleted.
+			continue
 		}
-		if bytes.Equal(file, existing.([]byte)) {
-			name = k.(string)
-			return false
+		media = append(media, path)
+		if name == "" && bytes.Equal(file, existing.([]byte)) {
+			name = path
 		}
-		return true
-	})
-	if name != "" {
-		return name
 	}
-	media := "xl/media/image" + strconv.Itoa(count+1) + ext
-	f.Pkg.Store(media, file)
-	return media
+	idx.hashes[hash] = media
+	if name != "" {
+		return name, false
+	}
+	for {
+		name = "xl/media/image" + strconv.Itoa(idx.next) + ext
+		idx.next++
+		if _, ok := f.Pkg.Load(name); !ok {
+			break
+		}
+	}
+	f.Pkg.Store(name, file)
+	idx.hashes[hash] = append(idx.hashes[hash], name)
+	return name, true
 }
 
 // GetPictures provides a function to get picture meta info and raw content

@@ -1,11 +1,14 @@
 package excelize
 
 import (
+	"bytes"
 	"fmt"
+	"hash/maphash"
 	"image"
+	"image/color"
 	_ "image/gif"
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,6 +29,26 @@ func BenchmarkAddPictureFromBytes(b *testing.B) {
 	b.ResetTimer()
 	for i := 1; i <= b.N; i++ {
 		if err := f.AddPictureFromBytes("Sheet1", fmt.Sprint("A", i), &Picture{Extension: ".png", File: imgFile, Format: &GraphicOptions{AltText: "Excel"}}); err != nil {
+			b.Error(err)
+		}
+	}
+}
+
+func BenchmarkAddDistinctPicturesFromBytes(b *testing.B) {
+	imgFiles := make([][]byte, b.N)
+	for i := range imgFiles {
+		img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+		img.Set(0, 0, color.RGBA{R: uint8(i), G: uint8(i >> 8), B: uint8(i >> 16), A: 255})
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			b.Error(err)
+		}
+		imgFiles[i] = buf.Bytes()
+	}
+	f := NewFile()
+	b.ResetTimer()
+	for i := 1; i <= b.N; i++ {
+		if err := f.AddPictureFromBytes("Sheet1", fmt.Sprint("A", i), &Picture{Extension: ".png", File: imgFiles[i-1]}); err != nil {
 			b.Error(err)
 		}
 	}
@@ -399,6 +422,37 @@ func TestAddPictureFromBytes(t *testing.T) {
 	assert.EqualError(t, f.AddPictureFromBytes("Sheet:1", "A1", &Picture{Extension: ".png", File: imgFile}), ErrSheetNameInvalid.Error())
 	// Test add picture from bytes with invalid positioning types
 	assert.Equal(t, f.AddPictureFromBytes("Sheet1", "A1", &Picture{Extension: ".png", File: imgFile, Format: &GraphicOptions{Positioning: "x"}}), newInvalidOptionalValue("Positioning", "x", supportedPositioning))
+}
+
+func TestAddMedia(t *testing.T) {
+	f := NewFile()
+	f.Pkg.Store("xl/media/image2.jpeg", []byte("A"))
+	f.Pkg.Store("xl/media/imageN.png", []byte("N"))
+	// Test add duplicate media which exists before build the media index
+	name, isNew := f.addMedia([]byte("A"), ".jpeg")
+	assert.Equal(t, "xl/media/image2.jpeg", name)
+	assert.False(t, isNew)
+	// Test add new media after the largest media file number
+	name, isNew = f.addMedia([]byte("B"), ".png")
+	assert.Equal(t, "xl/media/image3.png", name)
+	assert.True(t, isNew)
+	name, isNew = f.addMedia([]byte("B"), ".png")
+	assert.Equal(t, "xl/media/image3.png", name)
+	assert.False(t, isNew)
+	// Test add media after the duplicate media file has been deleted
+	f.Pkg.Delete("xl/media/image3.png")
+	name, isNew = f.addMedia([]byte("B"), ".png")
+	assert.Equal(t, "xl/media/image4.png", name)
+	assert.True(t, isNew)
+	assert.Equal(t, []string{"xl/media/image4.png"}, f.mediaIndex.hashes[maphash.Bytes(f.mediaIndex.seed, []byte("B"))])
+	// Test add media without overwriting an existing media file
+	f.Pkg.Store("xl/media/image5.png", []byte("C"))
+	name, isNew = f.addMedia([]byte("D"), ".png")
+	assert.Equal(t, "xl/media/image6.png", name)
+	assert.True(t, isNew)
+	content, ok := f.Pkg.Load("xl/media/image5.png")
+	assert.True(t, ok)
+	assert.Equal(t, []byte("C"), content)
 }
 
 func TestDeletePicture(t *testing.T) {

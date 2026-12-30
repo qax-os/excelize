@@ -301,10 +301,11 @@ func (f *File) AddShape(sheet string, opts *Shape) error {
 		return err
 	}
 	// Add first shape for given sheet, create xl/drawings/ and xl/drawings/_rels/ folder.
-	drawingID := f.countDrawings() + 1
-	drawingXML := "xl/drawings/drawing" + strconv.Itoa(drawingID) + ".xml"
-	sheetRelationshipsDrawingXML := "../drawings/drawing" + strconv.Itoa(drawingID) + ".xml"
-
+	var (
+		drawingID                    int
+		drawingXML                   string
+		sheetRelationshipsDrawingXML string
+	)
 	if ws.Drawing != nil {
 		// The worksheet already has a shape or chart relationships, use the relationships drawing ../drawings/drawing%d.xml.
 		sheetRelationshipsDrawingXML = f.getSheetRelationshipsTargetByID(sheet, ws.Drawing.RID)
@@ -312,6 +313,9 @@ func (f *File) AddShape(sheet string, opts *Shape) error {
 		drawingXML = strings.ReplaceAll(sheetRelationshipsDrawingXML, "..", "xl")
 	} else {
 		// Add first shape for given sheet.
+		drawingID = f.countDrawings() + 1
+		drawingXML = "xl/drawings/drawing" + strconv.Itoa(drawingID) + ".xml"
+		sheetRelationshipsDrawingXML = "../drawings/drawing" + strconv.Itoa(drawingID) + ".xml"
 		sheetXMLPath, _ := f.getSheetXMLPath(sheet)
 		sheetRels := "xl/worksheets/_rels/" + strings.TrimPrefix(sheetXMLPath, "xl/worksheets/") + ".rels"
 		rID := f.addRels(sheetRels, SourceRelationshipDrawingML, sheetRelationshipsDrawingXML, "")
