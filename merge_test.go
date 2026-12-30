@@ -110,6 +110,40 @@ func TestMergeCellOverlap(t *testing.T) {
 	assert.Empty(t, mc[0].GetCellValue())
 	assert.NoError(t, f.Close())
 
+	t.Run("for_crossing_merged_cells", func(t *testing.T) {
+		for _, ranges := range [][][]string{
+			{{"B1", "B3"}, {"A2", "C2"}},
+			{{"A2", "C2"}, {"B1", "B3"}},
+		} {
+			f := NewFile()
+			for _, cells := range ranges {
+				assert.NoError(t, f.MergeCell("Sheet1", cells[0], cells[1]))
+			}
+			buf, err := f.WriteToBuffer()
+			assert.NoError(t, err)
+			assert.NoError(t, f.Close())
+
+			f, err = OpenReader(buf)
+			assert.NoError(t, err)
+			ws, err := f.workSheetReader("Sheet1")
+			assert.NoError(t, err)
+			assert.Len(t, ws.MergeCells.Cells, 1)
+			assert.Equal(t, "A1:C3", ws.MergeCells.Cells[0].Ref)
+			assert.NoError(t, f.Close())
+		}
+	})
+
+	t.Run("for_adjacent_merged_cells", func(t *testing.T) {
+		f := NewFile()
+		for _, cells := range [][]string{{"A1", "B2"}, {"C1", "D2"}, {"A3", "B4"}, {"C3", "C3"}} {
+			assert.NoError(t, f.MergeCell("Sheet1", cells[0], cells[1]))
+		}
+		mc, err := f.GetMergeCells("Sheet1", true)
+		assert.NoError(t, err)
+		assert.Equal(t, []MergeCell{{"A1:B2", ""}, {"C1:D2", ""}, {"A3:B4", ""}, {"C3:C3", ""}}, mc)
+		assert.NoError(t, f.Close())
+	})
+
 	t.Run("for_worksheet_with_max_cells", func(t *testing.T) {
 		f := NewFile()
 		f.Sheet.Delete("xl/worksheets/sheet1.xml")
@@ -208,6 +242,15 @@ func TestUnmergeCell(t *testing.T) {
 	}
 
 	assert.NoError(t, f.SaveAs(filepath.Join("test", "TestUnmergeCell.xlsx")))
+	assert.NoError(t, f.Close())
+
+	// Test unmerge a range that crosses the merged cells
+	f = NewFile()
+	assert.NoError(t, f.MergeCell("Sheet1", "A2", "C2"))
+	assert.NoError(t, f.UnmergeCell("Sheet1", "B1", "B3"))
+	mergeCells, err := f.GetMergeCells("Sheet1")
+	assert.NoError(t, err)
+	assert.Empty(t, mergeCells)
 	assert.NoError(t, f.Close())
 
 	f = NewFile()

@@ -1748,14 +1748,8 @@ func cellInRange(cell, ref []int) bool {
 
 // isOverlap find if the given two rectangles overlap or not.
 func isOverlap(rect1, rect2 []int) bool {
-	return cellInRange([]int{rect1[0], rect1[1]}, rect2) ||
-		cellInRange([]int{rect1[2], rect1[1]}, rect2) ||
-		cellInRange([]int{rect1[0], rect1[3]}, rect2) ||
-		cellInRange([]int{rect1[2], rect1[3]}, rect2) ||
-		cellInRange([]int{rect2[0], rect2[1]}, rect1) ||
-		cellInRange([]int{rect2[2], rect2[1]}, rect1) ||
-		cellInRange([]int{rect2[0], rect2[3]}, rect1) ||
-		cellInRange([]int{rect2[2], rect2[3]}, rect1)
+	return rect1[0] <= rect2[2] && rect2[0] <= rect1[2] &&
+		rect1[1] <= rect2[3] && rect2[1] <= rect1[3]
 }
 
 // convertSharedFormula creates a non shared formula from the shared formula
