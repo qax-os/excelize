@@ -46,7 +46,7 @@ body:
       label: Go version
       description: |
         Output of `go version`:
-      placeholder: e.g. 1.27.4
+      placeholder: e.g. 1.27.5
     validations:
       required: true
 
