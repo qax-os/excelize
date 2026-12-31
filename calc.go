@@ -74,10 +74,17 @@ const (
 	categoryInformation
 	categorySpeed
 
-	matchModeExact      = 0
-	matchModeMinGreater = 1
-	matchModeMaxLess    = -1
-	matchModeWildcard   = 2
+	// maxFormulaRangeCells is the largest formula range, in cells, that
+	// rangeResolver materialises in full. Larger ranges are intersected
+	// with the worksheet's actual data extent (see rangeResolver), so a
+	// small workbook cannot force allocation proportional to a
+	// near-whole-sheet range that contains almost no data. Ranges at or
+	// below the limit keep their exact dimensions.
+	maxFormulaRangeCells = 1 << 16
+	matchModeExact        = 0
+	matchModeMinGreater   = 1
+	matchModeMaxLess      = -1
+	matchModeWildcard     = 2
 
 	searchModeLinear        = 1
 	searchModeReverseLinear = -1
@@ -2021,33 +2028,41 @@ func (f *File) rangeResolver(ctx *calcContext, cellRefs, cellRanges *list.List) 
 	return
 }
 
-// resolveValueRange detects whole column/row reference, and resolves the value
-// range to the actual data range of the worksheet.
+// resolveValueRange detects whole column/row reference, and resolves the
+// value range to the actual data range of the worksheet. Large ranges are
+// limited the same way: a range ending one row/column short of the sheet
+// maximum is just as large as a whole column/row reference, so keying the
+// limit on exact equality with TotalRows/MaxColumns alone lets a small
+// workbook force a dense matrix over a near-whole-sheet range.
+// Intersecting with the data extent keeps the values of aggregate
+// functions unchanged, since the trimmed cells are empty. Ranges at or
+// below maxFormulaRangeCells are not trimmed, so dimension-sensitive
+// functions such as COUNTBLANK and INDEX keep their exact semantics for
+// ordinary ranges.
 func resolveValueRange(ws *xlsxWorksheet, valueRange []int) {
-	if valueRange[1] == TotalRows {
-		actualMaxRow := 0
-		for _, rowData := range ws.SheetData.Row {
-			if rowData.R > actualMaxRow {
-				actualMaxRow = rowData.R
-			}
+	rows, cols := valueRange[1]-valueRange[0]+1, valueRange[3]-valueRange[2]+1
+	if valueRange[1] != TotalRows && valueRange[3] != MaxColumns && int64(rows)*int64(cols) <= maxFormulaRangeCells {
+		return
+	}
+	actualMaxRow, actualMaxCol := 0, 0
+	for _, rowData := range ws.SheetData.Row {
+		if len(rowData.C) == 0 {
+			continue
 		}
-		if actualMaxRow > 0 && actualMaxRow < TotalRows {
-			valueRange[1] = actualMaxRow
+		if rowData.R > actualMaxRow {
+			actualMaxRow = rowData.R
+		}
+		for _, cell := range rowData.C {
+			if col, _, err := CellNameToCoordinates(cell.R); err == nil && col > actualMaxCol {
+				actualMaxCol = col
+			}
 		}
 	}
-	if valueRange[3] == MaxColumns {
-		actualMaxCol := 0
-		for _, rowData := range ws.SheetData.Row {
-			for _, cell := range rowData.C {
-				col, _, err := CellNameToCoordinates(cell.R)
-				if err == nil && col > actualMaxCol {
-					actualMaxCol = col
-				}
-			}
-		}
-		if actualMaxCol > 0 && actualMaxCol < MaxColumns {
-			valueRange[3] = actualMaxCol
-		}
+	if valueRange[1] > actualMaxRow {
+		valueRange[1] = max(valueRange[0], actualMaxRow)
+	}
+	if valueRange[3] > actualMaxCol {
+		valueRange[3] = max(valueRange[2], actualMaxCol)
 	}
 }
 
@@ -2055,13 +2070,14 @@ func resolveValueRange(ws *xlsxWorksheet, valueRange []int) {
 // matrix. Cells beyond the data of a row are treated as empty cells. If an
 // error occurs, the rows resolved so far are returned together with the error.
 func (f *File) resolveRangeMatrix(ctx *calcContext, ws *xlsxWorksheet, sheet string, valueRange []int) ([][]formulaArg, error) {
-	var matrix [][]formulaArg
+	rows, cols := valueRange[1]-valueRange[0]+1, valueRange[3]-valueRange[2]+1
+	matrix := make([][]formulaArg, 0, rows)
 	for row := valueRange[0]; row <= valueRange[1]; row++ {
 		colMax := 0
 		if 0 < row && row <= len(ws.SheetData.Row) {
 			colMax = min(valueRange[3], len(ws.SheetData.Row[row-1].C))
 		}
-		var matrixRow []formulaArg
+		matrixRow := make([]formulaArg, cols)
 		for col := valueRange[2]; col <= valueRange[3]; col++ {
 			value := newEmptyFormulaArg()
 			if col <= colMax {
@@ -2073,7 +2089,7 @@ func (f *File) resolveRangeMatrix(ctx *calcContext, ws *xlsxWorksheet, sheet str
 					return matrix, err
 				}
 			}
-			matrixRow = append(matrixRow, value)
+			matrixRow[col-valueRange[2]] = value
 		}
 		matrix = append(matrix, matrixRow)
 	}
