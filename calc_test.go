@@ -495,6 +495,11 @@ func TestCalcCellValue(t *testing.T) {
 		"CEILING(-22.25,-5)":              "-25",
 		"CEILING(22.25)":                  "23",
 		"CEILING(CEILING(22.25,0.1),0.1)": "22.3",
+		"CEILING(7,0)":                    "0",
+		"CEILING(0,0)":                    "0",
+		"CEILING(4.3,0.1)":                "4.3",
+		"CEILING(0.7,0.1)":                "0.7",
+		"CEILING(-4.3,-0.1)":              "-4.3",
 		// _xlfn.CEILING.MATH
 		"_xlfn.CEILING.MATH(15.25,1)":                       "16",
 		"_xlfn.CEILING.MATH(15.25,0.1)":                     "15.3",
@@ -602,6 +607,10 @@ func TestCalcCellValue(t *testing.T) {
 		"FLOOR(-26.75,-5)":        "-25",
 		"FLOOR(-2.05,2)":          "-4",
 		"FLOOR(FLOOR(26.75,1),1)": "26",
+		"FLOOR(4.3,0.1)":          "4.3",
+		"FLOOR(0.3,0.1)":          "0.3",
+		"FLOOR(-4.3,-0.1)":        "-4.3",
+		"FLOOR(0,0)":              "0",
 		// _xlfn.FLOOR.MATH
 		"_xlfn.FLOOR.MATH(58.55)":                  "58",
 		"_xlfn.FLOOR.MATH(58.55,0.1)":              "58.5",
@@ -3015,7 +3024,7 @@ func TestCalcCellValue(t *testing.T) {
 		// CEILING
 		"CEILING()":        {"#VALUE!", "CEILING requires at least 1 argument"},
 		"CEILING(1,2,3)":   {"#VALUE!", "CEILING allows at most 2 arguments"},
-		"CEILING(1,-1)":    {"#VALUE!", "negative sig to CEILING invalid"},
+		"CEILING(1,-1)":    {"#NUM!", "negative sig to CEILING invalid"},
 		"CEILING(\"X\",0)": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		"CEILING(0,\"X\")": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		// _xlfn.CEILING.MATH
@@ -3090,6 +3099,7 @@ func TestCalcCellValue(t *testing.T) {
 		"FLOOR(\"X\",-1)": {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		"FLOOR(1,\"X\")":  {"#VALUE!", "strconv.ParseFloat: parsing \"X\": invalid syntax"},
 		"FLOOR(1,-1)":     {"#NUM!", "invalid arguments to FLOOR"},
+		"FLOOR(7,0)":      {"#DIV/0!", "#DIV/0!"},
 		// _xlfn.FLOOR.MATH
 		"_xlfn.FLOOR.MATH()":          {"#VALUE!", "FLOOR.MATH requires at least 1 argument"},
 		"_xlfn.FLOOR.MATH(1,2,3,4)":   {"#VALUE!", "FLOOR.MATH allows at most 3 arguments"},

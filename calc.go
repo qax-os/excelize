@@ -4313,16 +4313,31 @@ func (fn *formulaFuncs) CEILING(argsList *list.List) formulaArg {
 		significance = s.Number
 	}
 	if significance < 0 && number > 0 {
-		return newErrorFormulaArg(formulaErrorVALUE, "negative sig to CEILING invalid")
+		return newErrorFormulaArg(formulaErrorNUM, "negative sig to CEILING invalid")
 	}
 	if argsList.Len() == 1 {
 		return newNumberFormulaArg(math.Ceil(number))
 	}
-	number, res = math.Modf(number / significance)
+	if significance == 0 {
+		return newNumberFormulaArg(0)
+	}
+	number, res = math.Modf(roundToSignificantDigits(number / significance))
 	if res > 0 {
 		number++
 	}
 	return newNumberFormulaArg(number * significance)
+}
+
+// roundToSignificantDigits rounds the number to the 15 significant digits
+// Excel works with, so that a quotient such as 4.3 / 0.1, which is
+// 42.99999999999999 in binary floating point, counts as the whole number it
+// stands for.
+func roundToSignificantDigits(number float64) float64 {
+	rounded, err := strconv.ParseFloat(strconv.FormatFloat(number, 'g', 15, 64), 64)
+	if err != nil {
+		return number
+	}
+	return rounded
 }
 
 // CEILINGdotMATH function rounds a supplied number up to a supplied multiple
@@ -4740,8 +4755,13 @@ func (fn *formulaFuncs) FLOOR(argsList *list.List) formulaArg {
 	if significance.Number < 0 && number.Number >= 0 {
 		return newErrorFormulaArg(formulaErrorNUM, "invalid arguments to FLOOR")
 	}
-	val := number.Number
-	val, res := math.Modf(val / significance.Number)
+	if number.Number == 0 {
+		return newNumberFormulaArg(0)
+	}
+	if significance.Number == 0 {
+		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
+	}
+	val, res := math.Modf(roundToSignificantDigits(number.Number / significance.Number))
 	if res != 0 {
 		if number.Number < 0 && res < 0 {
 			val--
