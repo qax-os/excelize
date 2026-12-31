@@ -82,6 +82,21 @@ func TestAddComment(t *testing.T) {
 	assert.Len(t, comments, 0)
 	assert.EqualError(t, err, "sheet SheetN does not exist")
 
+	t.Run("with_author_id_out_of_range", func(t *testing.T) {
+		for _, authorID := range []string{"-1", "1"} {
+			f := NewFile()
+			assert.NoError(t, f.AddComment("Sheet1", Comment{Cell: "A1", Author: "Excelize", Text: "This is a comment."}))
+			f.Comments["xl/comments1.xml"] = nil
+			f.Pkg.Store("xl/comments1.xml", fmt.Appendf(nil, `%s<comments xmlns="%s"><authors><author>Excelize: </author></authors><commentList><comment ref="A1" authorId="%s"><text><t>This is a comment.</t></text></comment></commentList></comments>`, xml.Header, NameSpaceSpreadSheet.Value, authorID))
+			comments, err := f.GetComments("Sheet1")
+			assert.NoError(t, err)
+			assert.Len(t, comments, 1)
+			assert.Empty(t, comments[0].Author)
+			assert.Equal(t, "This is a comment.", comments[0].Text)
+			assert.NoError(t, f.Close())
+		}
+	})
+
 	t.Run("with_existing_author_id", func(t *testing.T) {
 		f := NewFile()
 		defer func() {
