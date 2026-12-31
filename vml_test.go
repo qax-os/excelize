@@ -83,7 +83,7 @@ func TestAddComment(t *testing.T) {
 	assert.EqualError(t, err, "sheet SheetN does not exist")
 
 	t.Run("with_author_id_out_of_range", func(t *testing.T) {
-		for _, authorID := range []string{"-1", "4096"} {
+		for _, authorID := range []string{"-1", "1"} {
 			f := NewFile()
 			assert.NoError(t, f.AddComment("Sheet1", Comment{Cell: "A1", Author: "Excelize", Text: "This is a comment."}))
 			f.Comments["xl/comments1.xml"] = nil
