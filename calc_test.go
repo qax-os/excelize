@@ -5389,6 +5389,19 @@ func TestCalcANCHORARRAY(t *testing.T) {
 	assert.EqualError(t, err, "ANCHORARRAY requires 1 numeric argument")
 	assert.Equal(t, "#VALUE!", result)
 
+	// A non-reference argument reached cellRefs.Front() on a nil list, and an
+	// out-of-range cell reference indexed the worksheet rows directly, so both
+	// panicked instead of returning a value.
+	assert.NoError(t, f.SetCellFormula("Sheet1", "C1", "_xlfn.ANCHORARRAY(1)"))
+	result, err = f.CalcCellValue("Sheet1", "C1")
+	assert.EqualError(t, err, "ANCHORARRAY requires 1 numeric argument")
+	assert.Equal(t, "#VALUE!", result)
+
+	assert.NoError(t, f.SetCellFormula("Sheet1", "C1", "_xlfn.ANCHORARRAY(ZZ100)"))
+	result, err = f.CalcCellValue("Sheet1", "C1")
+	assert.NoError(t, err)
+	assert.Equal(t, "", result)
+
 	fn := &formulaFuncs{f: f, sheet: "SheetN"}
 	argsList := list.New()
 	argsList.PushBack(newStringFormulaArg("$B$1"))
