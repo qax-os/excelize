@@ -81,10 +81,10 @@ const (
 	// near-whole-sheet range that contains almost no data. Ranges at or
 	// below the limit keep their exact dimensions.
 	maxFormulaRangeCells = 1 << 16
-	matchModeExact        = 0
-	matchModeMinGreater   = 1
-	matchModeMaxLess      = -1
-	matchModeWildcard     = 2
+	matchModeExact       = 0
+	matchModeMinGreater  = 1
+	matchModeMaxLess     = -1
+	matchModeWildcard    = 2
 
 	searchModeLinear        = 1
 	searchModeReverseLinear = -1
