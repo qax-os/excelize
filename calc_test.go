@@ -5671,6 +5671,50 @@ func TestCalcCOVAR(t *testing.T) {
 	}
 }
 
+func TestCalcCORRELAndCOVARIgnoredCells(t *testing.T) {
+	cellData := [][]interface{}{
+		{0, 1},
+		{nil, nil},
+		{1, 0},
+		{true, 9},
+		{2, 2},
+		{"5", 9},
+		{3, 4},
+		{7, nil},
+		{4, 3},
+		{nil, 8},
+		{6, false},
+		{8, "9"},
+	}
+	f := prepareCalcData(cellData)
+	assert.NoError(t, f.SetCellFormula("Sheet1", "D1", "NA()"))
+	formulaList := map[string]string{
+		"CORREL(A1:A12,B1:B12)":       "0.8",
+		"COVAR(A1:A12,B1:B12)":        "1.6",
+		"COVARIANCE.P(A1:A12,B1:B12)": "1.6",
+		"COVARIANCE.S(A1:A12,B1:B12)": "2",
+	}
+	for formula, expected := range formulaList {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "C1", formula))
+		result, err := f.CalcCellValue("Sheet1", "C1")
+		assert.NoError(t, err, formula)
+		assert.Equal(t, expected, result, formula)
+	}
+	calcError := map[string][]string{
+		"CORREL(D1:D5,B1:B5)":       {"#N/A", "#N/A"},
+		"CORREL(B1:B5,D1:D5)":       {"#N/A", "#N/A"},
+		"COVAR(D1:D5,B1:B5)":        {"#N/A", "#N/A"},
+		"COVAR(D2:D5,B2:B5)":        {"#DIV/0!", "#DIV/0!"},
+		"COVARIANCE.S(A1:A1,B1:B1)": {"#DIV/0!", "#DIV/0!"},
+	}
+	for formula, expected := range calcError {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "C1", formula))
+		result, err := f.CalcCellValue("Sheet1", "C1")
+		assert.Equal(t, expected[0], result, formula)
+		assert.EqualError(t, err, expected[1], formula)
+	}
+}
+
 func TestCalcUniqueExactlyOnce(t *testing.T) {
 	cellData := [][]interface{}{
 		{"Customer name"},
@@ -6169,10 +6213,24 @@ func TestCalcMAXMINIFS(t *testing.T) {
 }
 
 func TestCalcMIRR(t *testing.T) {
-	cellData := [][]interface{}{{-100}, {18}, {22.5}, {28}, {35.5}, {45}}
+	cellData := [][]interface{}{
+		{-100, nil, -100, -100},
+		{18, nil, nil, 0},
+		{22.5, nil, 18, 121},
+		{28, nil, true},
+		{35.5, nil, 22.5},
+		{45, nil, "50"},
+		{nil, nil, 28},
+		{nil, nil, "text"},
+		{nil, nil, 35.5},
+		{nil, nil, 45},
+	}
 	f := prepareCalcData(cellData)
+	assert.NoError(t, f.SetCellFormula("Sheet1", "D4", "NA()"))
 	formulaList := map[string]string{
-		"MIRR(A1:A6,0.055,0.05)": "0.1000268752662",
+		"MIRR(A1:A6,0.055,0.05)":  "0.1000268752662",
+		"MIRR(C1:C11,0.055,0.05)": "0.1000268752662",
+		"MIRR(D1:D3,0,0)":         "0.1",
 	}
 	for formula, expected := range formulaList {
 		assert.NoError(t, f.SetCellFormula("Sheet1", "B1", formula))
@@ -6184,7 +6242,8 @@ func TestCalcMIRR(t *testing.T) {
 		"MIRR()":             {"#VALUE!", "MIRR requires 3 arguments"},
 		"MIRR(A1:A5,\"\",0)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"MIRR(A1:A5,0,\"\")": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
-		"MIRR(B1:B5,0,0)":    {"#DIV/0!", "#DIV/0!"},
+		"MIRR(E1:E5,0,0)":    {"#DIV/0!", "#DIV/0!"},
+		"MIRR(D1:D4,0,0)":    {"#N/A", "#N/A"},
 	}
 	for formula, expected := range calcError {
 		assert.NoError(t, f.SetCellFormula("Sheet1", "B1", formula))

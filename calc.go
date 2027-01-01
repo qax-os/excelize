@@ -8207,6 +8207,27 @@ func (fn *formulaFuncs) CONFIDENCEdotT(argsList *list.List) formulaArg {
 	}, size.Number/2, size.Number) / math.Sqrt(size.Number))
 }
 
+// numberPairs returns the pairs of two argument lists of the same length in
+// which both values are numbers. A pair with an empty cell, a text or a logical
+// value is ignored, and the first error value is returned as the last result.
+func numberPairs(left, right []formulaArg) (*list.List, *list.List, formulaArg) {
+	l1, l2 := list.New(), list.New()
+	for i, lhs := range left {
+		rhs := right[i]
+		if lhs.Type == ArgError {
+			return l1, l2, lhs
+		}
+		if rhs.Type == ArgError {
+			return l1, l2, rhs
+		}
+		if lhs.Type == ArgNumber && !lhs.Boolean && rhs.Type == ArgNumber && !rhs.Boolean {
+			l1.PushBack(lhs)
+			l2.PushBack(rhs)
+		}
+	}
+	return l1, l2, newEmptyFormulaArg()
+}
+
 // covar is an implementation of the formula functions COVAR, COVARIANCE.P and
 // COVARIANCE.S.
 func (fn *formulaFuncs) covar(name string, argsList *list.List) formulaArg {
@@ -8216,28 +8237,25 @@ func (fn *formulaFuncs) covar(name string, argsList *list.List) formulaArg {
 	array1 := argsList.Front().Value.(formulaArg)
 	array2 := argsList.Back().Value.(formulaArg)
 	left, right := array1.ToList(), array2.ToList()
-	n := len(left)
-	if n != len(right) {
+	if len(left) != len(right) {
 		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
 	}
-	l1, l2 := list.New(), list.New()
-	l1.PushBack(array1)
-	l2.PushBack(array2)
-	result, skip := 0.0, 0
-	mean1, mean2 := fn.AVERAGE(l1), fn.AVERAGE(l2)
-	for i := 0; i < n; i++ {
-		arg1 := left[i].ToNumber()
-		arg2 := right[i].ToNumber()
-		if arg1.Type == ArgError || arg2.Type == ArgError {
-			skip++
-			continue
-		}
-		result += (arg1.Number - mean1.Number) * (arg2.Number - mean2.Number)
+	l1, l2, errArg := numberPairs(left, right)
+	if errArg.Type == ArgError {
+		return errArg
 	}
+	result, count := 0.0, l1.Len()
 	if name == "COVARIANCE.S" {
-		return newNumberFormulaArg(result / float64(n-skip-1))
+		count--
 	}
-	return newNumberFormulaArg(result / float64(n-skip))
+	if count < 1 {
+		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
+	}
+	mean1, mean2 := fn.AVERAGE(l1), fn.AVERAGE(l2)
+	for lhs, rhs := l1.Front(), l2.Front(); lhs != nil; lhs, rhs = lhs.Next(), rhs.Next() {
+		result += (lhs.Value.(formulaArg).Number - mean1.Number) * (rhs.Value.(formulaArg).Number - mean2.Number)
+	}
+	return newNumberFormulaArg(result / float64(count))
 }
 
 // COVAR function calculates the covariance of two supplied sets of values. The
@@ -8318,31 +8336,22 @@ func (fn *formulaFuncs) CORREL(argsList *list.List) formulaArg {
 	array1 := argsList.Front().Value.(formulaArg)
 	array2 := argsList.Back().Value.(formulaArg)
 	left, right := array1.ToList(), array2.ToList()
-	n := len(left)
-	if n != len(right) {
+	if len(left) != len(right) {
 		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
 	}
-	l1, l2, l3 := list.New(), list.New(), list.New()
-	for i := 0; i < n; i++ {
-		if lhs, rhs := left[i].ToNumber(), right[i].ToNumber(); lhs.Number != 0 && rhs.Number != 0 {
-			l1.PushBack(lhs)
-			l2.PushBack(rhs)
-		}
+	l1, l2, errArg := numberPairs(left, right)
+	if errArg.Type == ArgError {
+		return errArg
 	}
 	stdev1, stdev2 := fn.STDEV(l1), fn.STDEV(l2)
 	if stdev1.Number == 0 || stdev2.Number == 0 {
 		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
 	}
-	mean1, mean2, skip := fn.AVERAGE(l1), fn.AVERAGE(l2), 0
-	for i := 0; i < n; i++ {
-		lhs, rhs := left[i].ToNumber(), right[i].ToNumber()
-		if lhs.Number == 0 || rhs.Number == 0 {
-			skip++
-			continue
-		}
-		l3.PushBack(newNumberFormulaArg((lhs.Number - mean1.Number) * (rhs.Number - mean2.Number)))
+	mean1, mean2, l3 := fn.AVERAGE(l1), fn.AVERAGE(l2), list.New()
+	for lhs, rhs := l1.Front(), l2.Front(); lhs != nil; lhs, rhs = lhs.Next(), rhs.Next() {
+		l3.PushBack(newNumberFormulaArg((lhs.Value.(formulaArg).Number - mean1.Number) * (rhs.Value.(formulaArg).Number - mean2.Number)))
 	}
-	return newNumberFormulaArg(fn.SUM(l3).Number / float64(n-skip-1) / stdev1.Number / stdev2.Number)
+	return newNumberFormulaArg(fn.SUM(l3).Number / float64(l1.Len()-1) / stdev1.Number / stdev2.Number)
 }
 
 // COUNT function returns the count of numeric values in a supplied set of
@@ -18100,19 +18109,25 @@ func (fn *formulaFuncs) MIRR(argsList *list.List) formulaArg {
 	if reinvestRate.Type != ArgNumber {
 		return reinvestRate
 	}
-	n, fr, rr, npvPos, npvNeg := len(values), 1+financeRate.Number, 1+reinvestRate.Number, 0.0, 0.0
-	for i, v := range values {
-		val := v.ToNumber()
-		if val.Number >= 0 {
-			npvPos += val.Number / math.Pow(rr, float64(i))
+	n, fr, rr, npvPos, npvNeg := 0.0, 1+financeRate.Number, 1+reinvestRate.Number, 0.0, 0.0
+	for _, val := range values {
+		if val.Type == ArgError {
+			return val
+		}
+		if val.Type != ArgNumber || val.Boolean {
 			continue
 		}
-		npvNeg += val.Number / math.Pow(fr, float64(i))
+		if val.Number >= 0 {
+			npvPos += val.Number / math.Pow(rr, n)
+		} else {
+			npvNeg += val.Number / math.Pow(fr, n)
+		}
+		n++
 	}
 	if npvNeg == 0 || npvPos == 0 || reinvestRate.Number <= -1 {
 		return newErrorFormulaArg(formulaErrorDIV, formulaErrorDIV)
 	}
-	return newNumberFormulaArg(math.Pow(-npvPos*math.Pow(rr, float64(n))/(npvNeg*rr), 1/(float64(n)-1)) - 1)
+	return newNumberFormulaArg(math.Pow(-npvPos*math.Pow(rr, n)/(npvNeg*rr), 1/(n-1)) - 1)
 }
 
 // NOMINAL function returns the nominal interest rate for a given effective
