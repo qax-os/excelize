@@ -10938,6 +10938,9 @@ func (fn *formulaFuncs) PERCENTILE(argsList *list.List) formulaArg {
 		}
 	}
 	cnt := len(numbers)
+	if cnt == 0 {
+		return newErrorFormulaArg(formulaErrorNUM, formulaErrorNUM)
+	}
 	sort.Float64s(numbers)
 	idx := k.Number * (float64(cnt) - 1)
 	base := math.Floor(idx)
@@ -10947,6 +10950,21 @@ func (fn *formulaFuncs) PERCENTILE(argsList *list.List) formulaArg {
 	next := base + 1
 	proportion := math.Nextafter(idx, idx) - base
 	return newNumberFormulaArg(numbers[int(base)] + ((numbers[int(next)] - numbers[int(base)]) * proportion))
+}
+
+// percentrankPosition returns the zero-based position of x in the sorted and
+// non-empty numbers, interpolating between the neighboring values if x is not
+// one of them. The x must be within the range of numbers.
+func percentrankPosition(numbers []float64, x float64) float64 {
+	if idx := inFloat64Slice(numbers, x); idx != -1 {
+		return float64(idx)
+	}
+	next := 0
+	for numbers[next] < x {
+		next++
+	}
+	prev := next - 1
+	return float64(prev) + (x-numbers[prev])/(numbers[next]-numbers[prev])
 }
 
 // percentrank is an implementation of the formula functions PERCENTRANK and
@@ -10970,11 +10988,14 @@ func (fn *formulaFuncs) percentrank(name string, argsList *list.List) formulaArg
 		}
 	}
 	cnt := len(numbers)
+	if cnt == 0 {
+		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
+	}
 	sort.Float64s(numbers)
 	if x.Number < numbers[0] || x.Number > numbers[cnt-1] {
 		return newErrorFormulaArg(formulaErrorNA, formulaErrorNA)
 	}
-	pos, significance := float64(inFloat64Slice(numbers, x.Number)), newNumberFormulaArg(3)
+	pos, significance := percentrankPosition(numbers, x.Number), newNumberFormulaArg(3)
 	if argsList.Len() == 3 {
 		if significance = argsList.Back().Value.(formulaArg).ToNumber(); significance.Type != ArgNumber {
 			return significance
@@ -10982,16 +11003,6 @@ func (fn *formulaFuncs) percentrank(name string, argsList *list.List) formulaArg
 		if significance.Number < 1 {
 			return newErrorFormulaArg(formulaErrorNUM, fmt.Sprintf("%s arguments significance should be > 1", name))
 		}
-	}
-	if pos == -1 {
-		pos = 0
-		cmp := numbers[0]
-		for cmp < x.Number {
-			pos++
-			cmp = numbers[int(pos)]
-		}
-		pos--
-		pos += (x.Number - numbers[int(pos)]) / (cmp - numbers[int(pos)])
 	}
 	pow := math.Pow(10, significance.Number)
 	digit := pow * pos / (float64(cnt) - 1)

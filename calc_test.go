@@ -3859,12 +3859,14 @@ func TestCalcCellValue(t *testing.T) {
 		"PERCENTILE.EXC(A1:A4,0.81)": {"#NUM!", "#NUM!"},
 		"PERCENTILE.EXC(NA(),0.5)":   {"#NUM!", "#NUM!"},
 		// PERCENTILE.INC
-		"PERCENTILE.INC()": {"#VALUE!", "PERCENTILE.INC requires 2 arguments"},
+		"PERCENTILE.INC()":          {"#VALUE!", "PERCENTILE.INC requires 2 arguments"},
+		"PERCENTILE.INC(H1:H3,0.5)": {"#NUM!", "#NUM!"},
 		// PERCENTILE
-		"PERCENTILE()":       {"#VALUE!", "PERCENTILE requires 2 arguments"},
-		"PERCENTILE(0,\"\")": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
-		"PERCENTILE(0,-1)":   {"#N/A", "#N/A"},
-		"PERCENTILE(NA(),1)": {"#N/A", "#N/A"},
+		"PERCENTILE()":          {"#VALUE!", "PERCENTILE requires 2 arguments"},
+		"PERCENTILE(0,\"\")":    {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
+		"PERCENTILE(0,-1)":      {"#N/A", "#N/A"},
+		"PERCENTILE(NA(),1)":    {"#N/A", "#N/A"},
+		"PERCENTILE(H1:H3,0.5)": {"#NUM!", "#NUM!"},
 		// PERCENTRANK.EXC
 		"PERCENTRANK.EXC()":             {"#VALUE!", "PERCENTRANK.EXC requires 2 or 3 arguments"},
 		"PERCENTRANK.EXC(A1:B4,\"\")":   {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
@@ -3872,6 +3874,7 @@ func TestCalcCellValue(t *testing.T) {
 		"PERCENTRANK.EXC(A1:B4,0,0)":    {"#NUM!", "PERCENTRANK.EXC arguments significance should be > 1"},
 		"PERCENTRANK.EXC(A1:B4,6)":      {"#N/A", "#N/A"},
 		"PERCENTRANK.EXC(NA(),1)":       {"#N/A", "#N/A"},
+		"PERCENTRANK.EXC(H1:H3,1)":      {"#N/A", "#N/A"},
 		// PERCENTRANK.INC
 		"PERCENTRANK.INC()":             {"#VALUE!", "PERCENTRANK.INC requires 2 or 3 arguments"},
 		"PERCENTRANK.INC(A1:B4,\"\")":   {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
@@ -3879,6 +3882,7 @@ func TestCalcCellValue(t *testing.T) {
 		"PERCENTRANK.INC(A1:B4,0,0)":    {"#NUM!", "PERCENTRANK.INC arguments significance should be > 1"},
 		"PERCENTRANK.INC(A1:B4,6)":      {"#N/A", "#N/A"},
 		"PERCENTRANK.INC(NA(),1)":       {"#N/A", "#N/A"},
+		"PERCENTRANK.INC(H1:H3,1)":      {"#N/A", "#N/A"},
 		// PERCENTRANK
 		"PERCENTRANK()":             {"#VALUE!", "PERCENTRANK requires 2 or 3 arguments"},
 		"PERCENTRANK(A1:B4,\"\")":   {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
@@ -3886,6 +3890,7 @@ func TestCalcCellValue(t *testing.T) {
 		"PERCENTRANK(A1:B4,0,0)":    {"#NUM!", "PERCENTRANK arguments significance should be > 1"},
 		"PERCENTRANK(A1:B4,6)":      {"#N/A", "#N/A"},
 		"PERCENTRANK(NA(),1)":       {"#N/A", "#N/A"},
+		"PERCENTRANK(H1:H3,1)":      {"#N/A", "#N/A"},
 		// PERMUT
 		"PERMUT()":       {"#VALUE!", "PERMUT requires 2 numeric arguments"},
 		"PERMUT(\"\",0)": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
@@ -3905,13 +3910,15 @@ func TestCalcCellValue(t *testing.T) {
 		"QUARTILE(A1:A4,\"\")": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"QUARTILE(A1:A4,-1)":   {"#NUM!", "#NUM!"},
 		"QUARTILE(A1:A4,5)":    {"#NUM!", "#NUM!"},
+		"QUARTILE(H1:H3,1)":    {"#NUM!", "#NUM!"},
 		// QUARTILE.EXC
 		"QUARTILE.EXC()":           {"#VALUE!", "QUARTILE.EXC requires 2 arguments"},
 		"QUARTILE.EXC(A1:A4,\"\")": {"#VALUE!", "strconv.ParseFloat: parsing \"\": invalid syntax"},
 		"QUARTILE.EXC(A1:A4,0)":    {"#NUM!", "#NUM!"},
 		"QUARTILE.EXC(A1:A4,4)":    {"#NUM!", "#NUM!"},
 		// QUARTILE.INC
-		"QUARTILE.INC()": {"#VALUE!", "QUARTILE.INC requires 2 arguments"},
+		"QUARTILE.INC()":        {"#VALUE!", "QUARTILE.INC requires 2 arguments"},
+		"QUARTILE.INC(H1:H3,1)": {"#NUM!", "#NUM!"},
 		// RANK
 		"RANK()":             {"#VALUE!", "RANK requires at least 2 arguments"},
 		"RANK(1,A1:B5,0,0)":  {"#VALUE!", "RANK requires at most 3 arguments"},
