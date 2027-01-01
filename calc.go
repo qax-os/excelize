@@ -14643,11 +14643,15 @@ func (fn *formulaFuncs) mid(name string, argsList *list.List) formulaArg {
 	if numCharsArg.Type != ArgNumber {
 		return numCharsArg
 	}
-	startNum := int(startNumArg.Number)
-	if startNum < 1 || numCharsArg.Number < 0 {
+	if startNumArg.Number < 1 || numCharsArg.Number < 0 {
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
 	if name == "MIDB" {
+		maxBytes := len(text) * 2
+		if math.Trunc(startNumArg.Number) > float64(maxBytes) {
+			return newStringFormulaArg("")
+		}
+		startNum, numChars := int(startNumArg.Number), int(math.Min(numCharsArg.Number, float64(maxBytes)))
 		var result string
 		var cnt, offset int
 		for _, char := range text {
@@ -14657,12 +14661,12 @@ func (fn *formulaFuncs) mid(name string, argsList *list.List) formulaArg {
 				dbcs = true
 				offset++
 			}
-			if cnt == int(numCharsArg.Number) {
+			if cnt == numChars {
 				break
 			}
 			if offset+1 > startNum {
 				if dbcs {
-					if cnt+2 > int(numCharsArg.Number) {
+					if cnt+2 > numChars {
 						result += string(char)[:1]
 						break
 					}
@@ -14677,16 +14681,13 @@ func (fn *formulaFuncs) mid(name string, argsList *list.List) formulaArg {
 		return newStringFormulaArg(result)
 	}
 	// MID
-	textLen := countUTF16String(text)
-	if startNum > textLen {
+	runes := []rune(text)
+	if math.Trunc(startNumArg.Number) > float64(len(runes)) {
 		return newStringFormulaArg("")
 	}
-	startNum--
-	endNum := startNum + int(numCharsArg.Number)
-	if endNum > textLen+1 {
-		return newStringFormulaArg(string([]rune(text)[startNum:]))
-	}
-	return newStringFormulaArg(string([]rune(text)[startNum:endNum]))
+	startIdx := int(startNumArg.Number) - 1
+	numChars := int(math.Min(numCharsArg.Number, float64(len(runes)-startIdx)))
+	return newStringFormulaArg(string(runes[startIdx : startIdx+numChars]))
 }
 
 // PROPER converts all characters in a supplied text string to proper case
