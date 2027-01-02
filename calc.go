@@ -14622,10 +14622,11 @@ func (fn *formulaFuncs) MID(argsList *list.List) formulaArg {
 }
 
 // MIDB returns a specific number of characters from a text string, starting
-// at the position you specify, based on the number of bytes you specify. The
-// syntax of the function is:
+// at the position you specify. Excel counts 2 bytes per character only when a
+// DBCS language is set as the default language, which is not supported, so
+// MIDB behaves the same as MID. The syntax of the function is:
 //
-//	MID(text,start_num,num_chars)
+//	MIDB(text,start_num,num_bytes)
 func (fn *formulaFuncs) MIDB(argsList *list.List) formulaArg {
 	return fn.mid("MIDB", argsList)
 }
@@ -14643,50 +14644,17 @@ func (fn *formulaFuncs) mid(name string, argsList *list.List) formulaArg {
 	if numCharsArg.Type != ArgNumber {
 		return numCharsArg
 	}
-	startNum := int(startNumArg.Number)
-	if startNum < 1 || numCharsArg.Number < 0 {
+	if startNumArg.Number < 1 || startNumArg.Number > math.MaxInt32 ||
+		numCharsArg.Number < 0 || numCharsArg.Number > math.MaxInt32 {
 		return newErrorFormulaArg(formulaErrorVALUE, formulaErrorVALUE)
 	}
-	if name == "MIDB" {
-		var result string
-		var cnt, offset int
-		for _, char := range text {
-			offset++
-			var dbcs bool
-			if utf8.RuneLen(char) > 1 {
-				dbcs = true
-				offset++
-			}
-			if cnt == int(numCharsArg.Number) {
-				break
-			}
-			if offset+1 > startNum {
-				if dbcs {
-					if cnt+2 > int(numCharsArg.Number) {
-						result += string(char)[:1]
-						break
-					}
-					result += string(char)
-					cnt += 2
-				} else {
-					result += string(char)
-					cnt++
-				}
-			}
-		}
-		return newStringFormulaArg(result)
-	}
-	// MID
-	textLen := countUTF16String(text)
-	if startNum > textLen {
+	runes := []rune(text)
+	startIdx := int(startNumArg.Number) - 1
+	if startIdx >= len(runes) {
 		return newStringFormulaArg("")
 	}
-	startNum--
-	endNum := startNum + int(numCharsArg.Number)
-	if endNum > textLen+1 {
-		return newStringFormulaArg(string([]rune(text)[startNum:]))
-	}
-	return newStringFormulaArg(string([]rune(text)[startNum:endNum]))
+	numChars := min(int(numCharsArg.Number), len(runes)-startIdx)
+	return newStringFormulaArg(string(runes[startIdx : startIdx+numChars]))
 }
 
 // PROPER converts all characters in a supplied text string to proper case
