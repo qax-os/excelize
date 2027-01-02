@@ -136,6 +136,9 @@ var (
 	// ErrPivotTableShowValuesAsBaseItem defined the error message on enable
 	// this kind of "show values as" type and base field requires a base item.
 	ErrPivotTableShowValuesAsBaseItem = errors.New("this kind of show values as type and base field requires a base item")
+	// ErrPivotTableLocation defined the error message on reading a pivot table
+	// definition part without the required location element.
+	ErrPivotTableLocation = errors.New("the pivot table definition has no location")
 	// ErrPivotTableClassicLayout defined the error message on enable
 	// ClassicLayout and CompactData in the same time.
 	ErrPivotTableClassicLayout = errors.New("cannot enable ClassicLayout and CompactData in the same time")
