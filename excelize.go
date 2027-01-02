@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/net/html/charset"
 )
@@ -44,6 +45,8 @@ type File struct {
 	calcCache        sync.Map
 	calcRawCache     sync.Map
 	formulaArgCache  sync.Map
+	numFmtCache      sync.Map
+	numFmtCacheSize  atomic.Int64
 	CalcChain        *xlsxCalcChain
 	CharsetReader    func(charset string, input io.Reader) (rdr io.Reader, err error)
 	Comments         map[string]*xlsxComments

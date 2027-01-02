@@ -1,6 +1,7 @@
 package excelize
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -4399,6 +4400,37 @@ func TestNumFmt(t *testing.T) {
 	changeNumFmtCode, err := nf.currencyLanguageHandler(nfp.Token{Parts: []nfp.Part{{}}})
 	assert.Equal(t, ErrUnsupportedNumberFormat, err)
 	assert.False(t, changeNumFmtCode)
+}
+
+func TestParseNumFmt(t *testing.T) {
+	f := NewFile()
+	defer func() {
+		assert.NoError(t, f.Close())
+	}()
+	fmtCode := "yyyy-mm-dd;[Red]-0.00;\"zero\";@"
+	p := nfp.NumberFormatParser()
+	expected := p.Parse(fmtCode)
+	styleID, err := f.NewStyle(&Style{CustomNumFmt: &fmtCode})
+	assert.NoError(t, err)
+	assert.NoError(t, f.SetCellStyle("Sheet1", "A1", "A4", styleID))
+	assert.NoError(t, f.SetSheetCol("Sheet1", "A1", &[]interface{}{43543, -1.5, 0, "text"}))
+	// Test cells sharing a number format don't affect each other
+	for range 2 {
+		for cell, value := range map[string]string{"A1": "2019-03-19", "A2": "-1.50", "A3": "zero", "A4": "text"} {
+			result, err := f.GetCellValue("Sheet1", cell)
+			assert.NoError(t, err)
+			assert.Equal(t, value, result, cell)
+		}
+	}
+	assert.Equal(t, expected, f.parseNumFmt(fmtCode))
+	// Test number formats over the cache size limit are parsed but not kept
+	size := f.numFmtCacheSize.Load()
+	fmtCode = strings.Repeat("0", maxNumFmtCacheSize+1)
+	p = nfp.NumberFormatParser()
+	assert.Equal(t, p.Parse(fmtCode), f.parseNumFmt(fmtCode))
+	_, ok := f.numFmtCache.Load(fmtCode)
+	assert.False(t, ok)
+	assert.Equal(t, size, f.numFmtCacheSize.Load())
 }
 
 func BenchmarkNumFmtPlaceHolder(b *testing.B) {
