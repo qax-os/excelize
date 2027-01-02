@@ -968,7 +968,7 @@ func getPriority(token efp.Token) (pri int) {
 	if token.TValue == "-" && token.TType == efp.TokenTypeOperatorPrefix {
 		pri = 6
 	}
-	if isBeginParenthesesToken(token) { // (
+	if isBeginParenthesesToken(token) || isFunctionStartToken(token) { // ( or function start
 		pri = 0
 	}
 	return
@@ -1114,7 +1114,7 @@ func (f *File) evalFuncStackToken(ctx *calcContext, sheet, cell string, prevToke
 		if isFunctionStartToken(prevToken) || prevToken.TType == efp.TokenTypeArgument {
 			s.opfdStack.Push(newEmptyFormulaArg())
 		}
-		for s.opftStack.Peek().(efp.Token) != s.opfStack.Peek().(efp.Token) {
+		for !s.opftStack.Empty() && !s.opfStack.Empty() && s.opftStack.Peek().(efp.Token) != s.opfStack.Peek().(efp.Token) {
 			// calculate trigger
 			topOpt := s.opftStack.Peek().(efp.Token)
 			if err := calculate(s.opfdStack, topOpt); err != nil {
@@ -1122,7 +1122,7 @@ func (f *File) evalFuncStackToken(ctx *calcContext, sheet, cell string, prevToke
 			}
 			s.opftStack.Pop()
 		}
-		if !s.opfdStack.Empty() {
+		if !s.opfdStack.Empty() && !s.argsStack.Empty() {
 			s.argsStack.Peek().(*list.List).PushBack(s.opfdStack.Pop().(formulaArg))
 		}
 		return newEmptyFormulaArg(), nil
@@ -1146,7 +1146,7 @@ func (f *File) evalFuncStackToken(ctx *calcContext, sheet, cell string, prevToke
 // whether the token has been consumed, if not, the caller continues to process
 // it as a regular token.
 func (f *File) evalRangeToken(ctx *calcContext, sheet string, token, nextToken efp.Token, s *infixEvalState) (bool, formulaArg, error) {
-	if s.opftStack.Peek().(efp.Token) != s.opfStack.Peek().(efp.Token) {
+	if !s.opftStack.Empty() && !s.opfStack.Empty() && s.opftStack.Peek().(efp.Token) != s.opfStack.Peek().(efp.Token) {
 		// parse reference: must reference at here
 		result, err := f.resolveRangeToken(ctx, sheet, token)
 		if err != nil {
@@ -1169,7 +1169,9 @@ func (f *File) evalRangeToken(ctx *calcContext, sheet string, token, nextToken e
 		s.opfdStack.Push(result)
 		return true, result, nil
 	}
-	s.argsStack.Peek().(*list.List).PushBack(result)
+	if !s.argsStack.Empty() {
+		s.argsStack.Peek().(*list.List).PushBack(result)
+	}
 	return true, result, nil
 }
 
@@ -1188,7 +1190,7 @@ func (f *File) resolveRangeToken(ctx *calcContext, sheet string, token efp.Token
 func (s *infixEvalState) flushArrayElement() {
 	for !s.opftStack.Empty() {
 		topOpt := s.opftStack.Peek().(efp.Token)
-		if isFunctionStartToken(topOpt) && topOpt.TValue == "ARRAYROW" {
+		if isFunctionStartToken(topOpt) || isBeginParenthesesToken(topOpt) {
 			break
 		}
 		if err := calculate(s.opfdStack, topOpt); err != nil {
@@ -1220,7 +1222,9 @@ func (s *infixEvalState) collectArrayToken(token efp.Token) bool {
 		s.formulaArray = append(s.formulaArray, s.formulaArrayRow)
 		s.inArrayRow = false
 	case s.inArray && isFunctionStopToken(token):
-		s.argsStack.Peek().(*list.List).PushBack(newMatrixFormulaArg(s.formulaArray))
+		if !s.argsStack.Empty() {
+			s.argsStack.Peek().(*list.List).PushBack(newMatrixFormulaArg(s.formulaArray))
+		}
 		s.inArray = false
 	default:
 		return false
@@ -1252,6 +1256,9 @@ func (f *File) evalInfixExpFunc(ctx *calcContext, sheet, cell string, token, nex
 	if !isFunctionStopToken(token) {
 		return newEmptyFormulaArg()
 	}
+	if opfStack.Empty() || argsStack.Empty() {
+		return newErrorFormulaArg("", ErrInvalidFormula.Error())
+	}
 	prepareEvalInfixExp(opfStack, opftStack, opfdStack, argsStack)
 	// call formula function to evaluate
 	arg := callFuncByName(&formulaFuncs{f: f, sheet: sheet, cell: cell, ctx: ctx},
@@ -1269,7 +1276,9 @@ func (f *File) evalInfixExpFunc(ctx *calcContext, sheet, cell string, token, nex
 			opfdStack.Push(arg)
 			return newEmptyFormulaArg()
 		}
-		argsStack.Peek().(*list.List).PushBack(arg)
+		if !argsStack.Empty() {
+			argsStack.Peek().(*list.List).PushBack(arg)
+		}
 		return newEmptyFormulaArg()
 	}
 	if arg.Type == ArgMatrix && len(arg.Matrix) > 0 && len(arg.Matrix[0]) > 0 {
@@ -1284,7 +1293,7 @@ func (f *File) evalInfixExpFunc(ctx *calcContext, sheet, cell string, token, nex
 // evaluate.
 func prepareEvalInfixExp(opfStack, opftStack, opfdStack, argsStack *Stack) {
 	// current token is function stop
-	for opftStack.Peek().(efp.Token) != opfStack.Peek().(efp.Token) {
+	for !opftStack.Empty() && !opfStack.Empty() && opftStack.Peek().(efp.Token) != opfStack.Peek().(efp.Token) {
 		// calculate trigger
 		topOpt := opftStack.Peek().(efp.Token)
 		if err := calculate(opfdStack, topOpt); err != nil {
@@ -1316,7 +1325,7 @@ func prepareEvalInfixExp(opfStack, opftStack, opfdStack, argsStack *Stack) {
 		opftStack.Push(topOpt)
 	}
 	// push opfd to args
-	if argument && opfdStack.Len() > 0 {
+	if argument && opfdStack.Len() > 0 && !argsStack.Empty() {
 		argsStack.Peek().(*list.List).PushBack(opfdStack.Pop().(formulaArg))
 	}
 }
@@ -1655,14 +1664,20 @@ func (f *File) parseToken(ctx *calcContext, sheet string, token efp.Token, opdSt
 		optStack.Push(token)
 	}
 	if isEndParenthesesToken(token) { // )
-		for !isBeginParenthesesToken(optStack.Peek().(efp.Token)) { // != (
+		for !optStack.Empty() && !isBeginParenthesesToken(optStack.Peek().(efp.Token)) { // != (
 			topOpt := optStack.Peek().(efp.Token)
+			if isFunctionStartToken(topOpt) {
+				return ErrInvalidFormula
+			}
 			if err := calculate(opdStack, topOpt); err != nil {
 				opdStack.Push(newErrorFormulaArg(err.Error(), err.Error()))
 				optStack.Pop()
 				continue
 			}
 			optStack.Pop()
+		}
+		if optStack.Empty() {
+			return ErrInvalidFormula
 		}
 		optStack.Pop()
 	}

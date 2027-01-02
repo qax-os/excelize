@@ -7830,3 +7830,128 @@ func TestCalcINDIRECTSheetRef(t *testing.T) {
 		assert.Equal(t, "#REF!", result, formula)
 	}
 }
+
+func TestCalcMalformedFormulas(t *testing.T) {
+	errorCases := []struct {
+		name      string
+		formula   string
+		expected  string
+		expectErr string
+	}{
+		{
+			name:      "unclosed_array_func_unclosed_quote_range",
+			formula:   `{EXT(8,"0;`,
+			expected:  "",
+			expectErr: formulaErrorNAME,
+		},
+		{
+			name:      "unclosed_array_func_extra_parens",
+			formula:   `{0(0,))"")`,
+			expected:  formulaErrorVALUE,
+			expectErr: "not support 0 function",
+		},
+		{
+			name:      "array_with_open_paren_and_func",
+			formula:   `{(SUM(1))`,
+			expected:  "",
+			expectErr: ErrInvalidFormula.Error(),
+		},
+		{
+			name:      "array_with_open_paren_and_func_extra_close",
+			formula:   `{(SUM(1)))`,
+			expected:  "",
+			expectErr: ErrInvalidFormula.Error(),
+		},
+		{
+			name:      "quoted_operator_as_func_name",
+			formula:   `'+'(1+2)`,
+			expected:  formulaErrorVALUE,
+			expectErr: "not support + function",
+		},
+		{
+			name:      "quoted_operator_as_func_name_with_arg",
+			formula:   `'+'(1+2,3)`,
+			expected:  formulaErrorVALUE,
+			expectErr: "not support + function",
+		},
+		{
+			name:      "quoted_minus_as_func_name_with_range",
+			formula:   `'-'(1-A1)`,
+			expected:  formulaErrorVALUE,
+			expectErr: "not support - function",
+		},
+	}
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFile()
+			defer func() {
+				assert.NoError(t, f.Close())
+			}()
+			assert.NoError(t, f.SetCellFormula("Sheet1", "A1", tc.formula))
+			result, err := f.CalcCellValue("Sheet1", "A1")
+			assert.Equal(t, tc.expected, result, tc.formula)
+			assert.EqualError(t, err, tc.expectErr, tc.formula)
+		})
+	}
+
+	t.Run("array_func_comma_after_close_brace", func(t *testing.T) {
+		for formula, expected := range map[string]string{
+			`{SUM(1,2)},3)`: "3",
+			`{SUM(1,2},3)`:  "6",
+		} {
+			f := NewFile()
+			assert.NoError(t, f.SetCellFormula("Sheet1", "A1", formula))
+			result, err := f.CalcCellValue("Sheet1", "A1")
+			assert.NoError(t, err, formula)
+			assert.Equal(t, expected, result, formula)
+			assert.NoError(t, f.Close())
+		}
+	})
+
+	t.Run("empty_stack_guards", func(t *testing.T) {
+		f := NewFile()
+		defer func() {
+			assert.NoError(t, f.Close())
+		}()
+		emptyState := func() *infixEvalState {
+			return &infixEvalState{
+				opdStack: NewStack(), optStack: NewStack(), opfStack: NewStack(),
+				opfdStack: NewStack(), opftStack: NewStack(), argsStack: NewStack(),
+			}
+		}
+
+		// evalRangeToken with empty opftStack and non-empty opfStack
+		s := emptyState()
+		s.opfStack.Push(efp.Token{TValue: "SUM", TType: efp.TokenTypeFunction, TSubType: efp.TokenSubTypeStart})
+		handled, _, err := f.evalRangeToken(nil, "Sheet1", efp.Token{TValue: "A1", TType: efp.TokenTypeOperand, TSubType: efp.TokenSubTypeRange}, efp.Token{}, s)
+		assert.False(t, handled)
+		assert.NoError(t, err)
+
+		// evalFuncStackToken argument handling with empty opftStack
+		s = emptyState()
+		s.opfStack.Push(efp.Token{TValue: "SUM", TType: efp.TokenTypeFunction, TSubType: efp.TokenSubTypeStart})
+		_, err = f.evalFuncStackToken(nil, "Sheet1", "A1", efp.Token{}, efp.Token{TValue: ",", TType: efp.TokenTypeArgument}, efp.Token{}, s)
+		assert.NoError(t, err)
+
+		// prepareEvalInfixExp with empty opftStack
+		s = emptyState()
+		s.opfStack.Push(efp.Token{TValue: "SUM", TType: efp.TokenTypeFunction, TSubType: efp.TokenSubTypeStart})
+		assert.NotPanics(t, func() {
+			prepareEvalInfixExp(s.opfStack, s.opftStack, s.opfdStack, s.argsStack)
+		})
+
+		// evalInfixExpFunc with empty opfStack / argsStack
+		s = emptyState()
+		res := f.evalInfixExpFunc(nil, "Sheet1", "A1", efp.Token{TType: efp.TokenTypeFunction, TSubType: efp.TokenSubTypeStop}, efp.Token{}, s.opfStack, s.opdStack, s.opftStack, s.opfdStack, s.argsStack)
+		assert.Equal(t, ArgError, res.Type)
+
+		// collectArrayToken with empty argsStack
+		s = emptyState()
+		s.inArray = true
+		assert.True(t, s.collectArrayToken(efp.Token{TType: efp.TokenTypeFunction, TSubType: efp.TokenSubTypeStop}))
+
+		// parseToken with unmatched end parentheses and empty optStack
+		err = f.parseToken(nil, "Sheet1", efp.Token{TType: efp.TokenTypeSubexpression, TSubType: efp.TokenSubTypeStop}, NewStack(), NewStack())
+		assert.Equal(t, ErrInvalidFormula, err)
+	})
+}
