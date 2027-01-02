@@ -1741,13 +1741,17 @@ func (f *File) parseReference(ctx *calcContext, sheet, reference string) (formul
 	}
 	ranges, cellRanges, cellRefs := strings.Split(reference, ":"), list.New(), list.New()
 	if len(ranges) > 1 {
-		var cr cellRange
+		var (
+			cr               cellRange
+			fromCol, fromRow bool
+		)
 		for i, ref := range ranges {
 			cellRef, col, row, err := parseRef(ref)
-			if err != nil {
+			if err != nil || (i > 0 && (fromCol != col || fromRow != row)) {
 				return newErrorFormulaArg(formulaErrorNAME, "invalid reference"), errors.New("invalid reference")
 			}
 			if i == 0 {
+				fromCol, fromRow = col, row
 				if col {
 					cellRef.Row = 1
 				}

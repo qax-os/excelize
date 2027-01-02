@@ -5395,6 +5395,32 @@ func TestCalcCompareFormulaArg(t *testing.T) {
 	assert.Equal(t, compareFormulaArg(formulaArg{Type: ArgUnknown}, formulaArg{Type: ArgUnknown}, newNumberFormulaArg(matchModeMaxLess), false), criteriaErr)
 }
 
+func TestCalcMixedColumnRowRange(t *testing.T) {
+	f := prepareCalcData([][]interface{}{{1, 2, 3}})
+	// A range that joins a column reference to a row reference has no meaning: the first part sets the start
+	// from a column and the second fills in the end from a row, which leaves a range that the resolved matrix
+	// does not match. Every function that indexes that matrix then reads outside it.
+	for _, formula := range []string{
+		"VLOOKUP(0,X:1,1,TRUE)", "XLOOKUP(0,X:1,X:1)", "PERCENTILE(X:1,0.5)", "QUARTILE(X:1,1)",
+		"PERCENTRANK(X:1,0)", "TRANSPOSE(A:1)", "UNIQUE(A:1)", "SORTBY(1:X,1:X)",
+	} {
+		assert.NoError(t, f.SetCellFormula("Sheet1", "E1", formula), formula)
+		result, err := f.CalcCellValue("Sheet1", "E1")
+		assert.EqualError(t, err, "invalid reference", formula)
+		assert.Equal(t, formulaErrorNAME, result, formula)
+	}
+	// A range of two columns or of two rows keeps working
+	assert.NoError(t, f.SetCellFormula("Sheet1", "E1", "VLOOKUP(0,A:B,1,TRUE)"))
+	result, err := f.CalcCellValue("Sheet1", "E1")
+	assert.EqualError(t, err, "VLOOKUP no result found")
+	assert.Equal(t, formulaErrorNA, result)
+	assert.NoError(t, f.SetCellFormula("Sheet1", "E1", "SUM(1:2)"))
+	result, err = f.CalcCellValue("Sheet1", "E1")
+	assert.NoError(t, err)
+	assert.Equal(t, "6", result)
+	assert.NoError(t, f.Close())
+}
+
 func TestCalcCompareFormulaArgMatrix(t *testing.T) {
 	lhs := newMatrixFormulaArg([][]formulaArg{{newEmptyFormulaArg()}})
 	rhs := newMatrixFormulaArg([][]formulaArg{{newEmptyFormulaArg(), newEmptyFormulaArg()}})
